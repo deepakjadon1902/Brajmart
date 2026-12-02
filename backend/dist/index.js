@@ -11,7 +11,7 @@ const server_1 = __importDefault(require("./server"));
 const db_1 = require("./lib/db");
 const shippingLabels_1 = require("./lib/shippingLabels");
 const cartFollowups_1 = require("./lib/cartFollowups");
-const razorpayEnvironment_1 = require("./lib/razorpayEnvironment");
+const cashfreeSettlement_1 = require("./lib/cashfreeSettlement");
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
 const ALLOW_DBLESS_START = String(process.env.ALLOW_DBLESS_START || '').toLowerCase() === 'true';
 const DB_CONNECT_RETRIES = Math.max(0, Number(process.env.DB_CONNECT_RETRIES ?? 10));
@@ -47,15 +47,6 @@ const formatStartupError = (err) => {
     ].join(' '));
 };
 const start = async () => {
-    const razorpayConfiguration = (0, razorpayEnvironment_1.inspectRazorpayConfiguration)();
-    if (!razorpayConfiguration.checkoutReady || !razorpayConfiguration.webhookReady) {
-        console.error('Razorpay configuration needs attention; run npm run check:razorpay on this backend service.', razorpayConfiguration);
-    }
-    else {
-        console.info('Razorpay environment checks passed.', {
-            mode: razorpayConfiguration.mode, webhookReady: razorpayConfiguration.webhookReady,
-        });
-    }
     try {
         await connectDbWithRetry();
     }
@@ -66,8 +57,10 @@ const start = async () => {
     }
     const server = server_1.default.listen(PORT, () => {
         console.log(`Server running on port ${PORT}`);
+        (0, db_1.startDbReconnectScheduler)();
         (0, shippingLabels_1.startShippingLabelsSyncScheduler)();
         (0, cartFollowups_1.startCartReminderScheduler)();
+        (0, cashfreeSettlement_1.startCashfreeExpiryReconciliation)();
     });
     server.on('error', (err) => {
         console.error('Server failed to listen:', err);

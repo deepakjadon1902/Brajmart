@@ -24,7 +24,13 @@ export default defineConfig(({ isSsrBuild, mode }) => ({
   },
   plugins: [react(), {
     name: 'brajmart-tracking-policy',
-    transformIndexHtml: (html: string) => html.replace('"__BRAJMART_LEGACY_GTM__"', String(loadEnv(mode, process.cwd(), 'VITE_').VITE_ENABLE_LEGACY_GTM === 'true')),
+    transformIndexHtml: (html: string) => {
+      const env = loadEnv(mode, process.cwd(), 'VITE_');
+      const ga4MeasurementId = String(env.VITE_GA4_MEASUREMENT_ID || 'G-CWTBY3XKNW').trim();
+      return html
+        .replace('"__BRAJMART_LEGACY_GTM__"', String(env.VITE_ENABLE_LEGACY_GTM === 'true'))
+        .replace('"__BRAJMART_GA4_MEASUREMENT_ID__"', JSON.stringify(ga4MeasurementId));
+    },
   }],
   ssr: {
     noExternal: ['react-helmet-async', 'next-themes'],
@@ -37,7 +43,7 @@ export default defineConfig(({ isSsrBuild, mode }) => ({
         manualChunks: {
           react: ["react", "react-dom", "react-router-dom"],
           query: ["@tanstack/react-query", "zustand"],
-          carousel: ["embla-carousel-react", "embla-carousel-autoplay"],
+          carousel: ["embla-carousel-react"],
           icons: ["lucide-react"],
         },
       },

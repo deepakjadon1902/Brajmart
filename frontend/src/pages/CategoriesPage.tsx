@@ -4,7 +4,8 @@ import Navbar from '@/components/layout/Navbar';
 import CategoryNavbar from '@/components/layout/CategoryNavbar';
 import Footer from '@/components/layout/Footer';
 import SEO from '@/components/seo/SEO';
-import { breadcrumbSchema, categorySeo } from '@/lib/seo';
+import { breadcrumbSchema } from '@/lib/seo';
+import { categorySeo } from '@/lib/categorySeo';
 import { useProductStore, categoryToSlug } from '@/store/productStore';
 
 const displayCategoryName = (name: string) =>
@@ -17,7 +18,7 @@ const CategoriesPage = () => {
     <div className="min-h-screen bg-background">
       <SEO
         title="All Categories | Brajmart"
-        description="Browse all Brajmart categories including spiritual books, puja items, prasadam, idols, incense, accessories and Braj Yatra essentials."
+        description="Browse BrajMart products by category, including spiritual books, prasadam, puja items, clothing, groceries, deity items, incense and accessories."
         path="/categories"
         schema={[
           breadcrumbSchema([
@@ -31,10 +32,10 @@ const CategoriesPage = () => {
       <CategoryNavbar />
       <div className="container mx-auto px-4 py-8">
         <div className="mb-7 max-w-3xl">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-saffron">Brajmart collections</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-saffron">BrajMart collections</p>
           <h1 className="mt-2 font-cinzel text-2xl md:text-3xl font-bold text-maroon">All Categories</h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            Browse every Brajmart category with automatically generated page titles, descriptions, and SEO-ready meta descriptions for each collection.
+            Browse products by type. Open a category to view its subcategories and current catalog listings.
           </p>
         </div>
         {categories.length === 0 ? (

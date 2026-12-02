@@ -185,7 +185,7 @@ const OrderSuccessCard = ({
                 </div>
               )) : (
                 <div className="rounded-lg border border-border bg-background p-4 text-sm leading-6 text-muted-foreground">
-                  Your order details are saved securely. Track the order for the latest status.
+                  Your order details are available here. Track this order for the latest status and updates.
                 </div>
               )}
             </div>

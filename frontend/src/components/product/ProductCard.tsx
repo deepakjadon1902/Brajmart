@@ -8,6 +8,7 @@ import { useCartStore } from '@/store/cartStore';
 import { preloadCartDrawer } from '@/components/cart/lazyCartDrawer';
 import { useWishlistStore } from '@/store/wishlistStore';
 import { productToMetaPixelParams, trackMetaPixelEvent } from '@/lib/metaPixel';
+import { publishGoogleProductSelection } from '@/lib/googleCommerce';
 import { toast } from 'sonner';
 import {
   getValidDiscountPercent,
@@ -97,6 +98,7 @@ const ProductCard = ({ product, index = 0, variant = 'compact', priority = false
       toast.error('This product is out of stock');
       return;
     }
+    publishGoogleProductSelection(product, index);
     addToCart(product);
     navigate('/checkout');
   };
@@ -129,7 +131,7 @@ const ProductCard = ({ product, index = 0, variant = 'compact', priority = false
       onMouseLeave={() => setIsHovered(false)}
     >
       <div className={`image-wrap relative ${mediaAspectClass} overflow-hidden bg-brand-raised`}>
-        <Link to={`/product/${product.slug}`} aria-label={`View ${product.name}`} className="block h-full w-full">
+        <Link to={`/product/${product.slug}`} onClick={() => publishGoogleProductSelection(product, index)} aria-label={`View ${product.name}`} className="block h-full w-full">
         <img
           src={toSquareImageUrl(displayImage, isAboveTheFold ? 480 : 320)}
           srcSet={toSquareImageSrcSet(displayImage, isAboveTheFold ? [320, 480, 640] : [220, 320, 480])}
@@ -168,6 +170,7 @@ const ProductCard = ({ product, index = 0, variant = 'compact', priority = false
           </button>
           <Link
             to={`/product/${product.slug}`}
+            onClick={() => publishGoogleProductSelection(product, index)}
             className="hidden h-9 w-9 items-center justify-center rounded-full bg-card/95 text-foreground shadow transition-colors hover:bg-saffron hover:text-primary-foreground sm:flex"
             aria-label={`Quick view ${product.name}`}
           >
@@ -190,7 +193,7 @@ const ProductCard = ({ product, index = 0, variant = 'compact', priority = false
       </div>
 
       <div className={`flex flex-col ${isCompact ? 'gap-1.5 p-2.5' : 'gap-2 p-2.5'} sm:p-3 flex-1`}>
-        <Link to={`/product/${product.slug}`} className="min-w-0">
+        <Link to={`/product/${product.slug}`} onClick={() => publishGoogleProductSelection(product, index)} className="min-w-0">
           <h3 className="min-h-[34px] font-sans text-[13px] font-semibold leading-[1.28] text-[#212121] line-clamp-2 transition-colors hover:text-maroon sm:text-[14px]">
               {product.name}
           </h3>
@@ -241,7 +244,7 @@ const ProductCard = ({ product, index = 0, variant = 'compact', priority = false
             onPointerDown={preloadCartDrawer}
             onFocus={preloadCartDrawer}
             disabled={!purchasable}
-            className={`add-to-cart-btn btn-action w-full !min-h-9 !px-1.5 !py-1.5 !text-[11px] sm:!min-h-10 sm:!px-2.5 sm:!text-[12px] ${purchasable ? '' : 'bg-muted text-muted-foreground hover:bg-muted'}`}
+            className={`add-to-cart-btn btn-action w-full !min-h-11 !px-1.5 !py-1.5 !text-[11px] sm:!px-2.5 sm:!text-[12px] ${purchasable ? '' : 'bg-muted text-muted-foreground hover:bg-muted'}`}
             aria-label={purchasable ? `Add ${product.name} to cart` : `${product.name} is out of stock`}
           >
             <ShoppingCart size={14} className="shrink-0" />

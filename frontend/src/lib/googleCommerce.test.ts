@@ -1,19 +1,102 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { publishGoogleCommerceIntent } from './googleCommerce';
 import { hasCookieConsent } from './cookieConsent';
+import {
+  publishGoogleCommerceEvent,
+  publishGoogleCommerceIntent,
+  publishGooglePageView,
+} from './googleCommerce';
+
 vi.mock('./cookieConsent', () => ({ hasCookieConsent: vi.fn() }));
-const state = window as Window & { dataLayer?: unknown[] };
-beforeEach(() => { state.dataLayer = []; vi.mocked(hasCookieConsent).mockReturnValue(true); });
-it('publishes actual checkout intent using the app event and sanitized ecommerce fields', () => {
-  publishGoogleCommerceIntent('InitiateCheckout', { value: 159, contents: [{ id: '101', quantity: 1, item_price: 100 }], email: 'private@example.com' }, 'intent-1');
-  expect(state.dataLayer).toEqual([{ event: 'begin_checkout', event_id: 'intent-1', ecommerce: { currency: 'INR', value: 159, items: [{ item_id: '101', quantity: 1, price: 100 }] } }]);
+
+type TestWindow = Window & {
+  dataLayer?: unknown[];
+  gtag?: (...args: unknown[]) => void;
+  __brajmartLegacyGtmEnabled?: boolean;
+  __brajmartLoadMarketing?: () => void;
+};
+const state = window as TestWindow;
+
+beforeEach(() => {
+  state.dataLayer = [];
+  state.gtag = undefined;
+  state.__brajmartLegacyGtmEnabled = false;
+  state.__brajmartLoadMarketing = undefined;
+  vi.mocked(hasCookieConsent).mockReturnValue(true);
 });
-it('cannot publish any browser Purchase or arbitrary custom event', () => {
-  for (const event of ['Purchase', 'purchase', 'conversion', 'PageView', 'constructor', 'toString', '__proto__']) publishGoogleCommerceIntent(event, { value: 100 }, 'fake');
+
+it('publishes GA4 ecommerce items through gtag with safe item fields and no PII', () => {
+  const gtag = vi.fn();
+  state.gtag = gtag;
+  publishGoogleCommerceEvent('add_to_cart', {
+    currency: 'INR', value: 200, items: [{
+      item_id: '101', item_name: 'Tulsi Mala', item_category: 'Mala', item_variant: '8 mm',
+      price: 100, quantity: 2,
+    }],
+    email: 'private@example.com', address: 'private address',
+  } as never, 'event-1');
+  expect(gtag).toHaveBeenCalledWith('event', 'add_to_cart', {
+    currency: 'INR', value: 200, items: [{
+      item_id: '101', item_name: 'Tulsi Mala', item_category: 'Mala', item_variant: '8 mm',
+      price: 100, quantity: 2,
+    }], event_id: 'event-1',
+  });
+});
+
+it('publishes recommended ecommerce event names to a consented GTM dataLayer', () => {
+  state.__brajmartLegacyGtmEnabled = true;
+  publishGoogleCommerceEvent('view_item_list', {
+    item_list_id: 'home-featured', item_list_name: 'Featured',
+    items: [{ item_id: '101', item_name: 'Tulsi Mala', index: 0, price: 100, quantity: 1 }],
+  }, 'event-2');
+  expect(state.dataLayer).toEqual([{
+    event: 'view_item_list', event_id: 'event-2', ecommerce: {
+      currency: 'INR', item_list_id: 'home-featured', item_list_name: 'Featured',
+      items: [{ item_id: '101', item_name: 'Tulsi Mala', index: 0, price: 100, quantity: 1 }],
+    },
+  }]);
+});
+
+it('maps only approved ecommerce intents and never allows browser purchase', () => {
+  publishGoogleCommerceIntent('InitiateCheckout', {
+    value: 159, contents: [{ id: '101', quantity: 1, item_price: 100 }], email: 'private@example.com',
+  }, 'intent-1');
+  expect(state.dataLayer).toEqual([{
+    event: 'begin_checkout', event_id: 'intent-1',
+    ecommerce: { currency: 'INR', value: 159, items: [{ item_id: '101', quantity: 1, price: 100, index: 0 }] },
+  }]);
+  state.dataLayer = [];
+  for (const event of ['Purchase', 'purchase', 'conversion', 'PageView', 'constructor', 'toString', '__proto__']) {
+    publishGoogleCommerceIntent(event, { value: 100 }, 'fake');
+  }
   expect(state.dataLayer).toEqual([]);
 });
-it('does not publish advertising funnel data without consent', () => {
+
+it('includes the selected non-sensitive payment type on add_payment_info', () => {
+  publishGoogleCommerceIntent('AddPaymentInfo', {
+    value: 100, payment_type: 'cashfree', contents: [{ id: '101', item_price: 100, quantity: 1 }],
+  }, 'payment-1');
+  expect((state.dataLayer[0] as { ecommerce: Record<string, unknown> }).ecommerce).toMatchObject({ payment_type: 'cashfree' });
+});
+
+it('does not publish analytics or marketing events without optional consent', () => {
   vi.mocked(hasCookieConsent).mockReturnValue(false);
-  publishGoogleCommerceIntent('AddToCart', { value: 100 }, 'intent-1');
+  const gtag = vi.fn();
+  state.gtag = gtag;
+  expect(publishGoogleCommerceEvent('view_item', { items: [{ item_id: '101', quantity: 1 }] })).toBe(false);
+  expect(publishGooglePageView('/', 'Home')).toBe(false);
+  expect(gtag).not.toHaveBeenCalled();
   expect(state.dataLayer).toEqual([]);
+});
+
+it('omits query-bearing sensitive and admin page views and emits a clean public path', () => {
+  const gtag = vi.fn();
+  state.gtag = gtag;
+  expect(publishGooglePageView('/search', 'Search')).toBe(false);
+  expect(publishGooglePageView('/profile/orders', 'Orders')).toBe(false);
+  expect(publishGooglePageView('/product/tulsi-mala?email=x%40example.com', 'Tulsi Mala')).toBe(true);
+  expect(gtag).toHaveBeenCalledWith('event', 'page_view', {
+    page_path: '/product/tulsi-mala',
+    page_location: `${window.location.origin}/product/tulsi-mala`,
+    page_title: 'Tulsi Mala',
+  });
 });

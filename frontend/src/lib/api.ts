@@ -859,9 +859,9 @@ export const deleteHeroSlide = (id: string) =>
 
 // Blogs
 export const fetchBlogs = () => getJson('/blogs');
-export const fetchBlogBySlug = (slug: string) => getJson(`/blogs/${slug}`);
+export const fetchBlogBySlug = (slug: string) => getJson(`/blogs/${encodeURIComponent(slug)}`);
 export const fetchAdminBlogs = () => getJson<BlogPost[]>('/blogs/admin');
-export const fetchAdminBlogBySlug = (slug: string) => getJson(`/blogs/admin/${slug}`);
+export const fetchAdminBlogBySlug = (slug: string) => getJson(`/blogs/admin/${encodeURIComponent(slug)}`);
 export const createBlog = (payload: Record<string, unknown>) =>
   getJson<BlogPost>('/blogs', { method: 'POST', body: payload });
 export const updateBlog = (id: string, payload: Record<string, unknown>) =>

@@ -1,5 +1,16 @@
+import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useSettingsStore, type FestivalTheme } from '@/store/settingsStore';
+
+let festivalStylesPromise: Promise<unknown> | undefined;
+
+export function loadFestivalStyles(): Promise<unknown> {
+  festivalStylesPromise ??= import('./festival.css').catch((error) => {
+    festivalStylesPromise = undefined;
+    throw error;
+  });
+  return festivalStylesPromise;
+}
 
 export const festivalCopy = {
   diwali: {
@@ -19,8 +30,17 @@ export type FestivalSurface = 'storefront' | 'admin-dashboard';
 export function useFestivalTheme(surface: FestivalSurface = 'storefront'): FestivalTheme {
   const theme = useSettingsStore(s => s.settings.festivalTheme);
   const { pathname } = useLocation();
-  if (surface === 'admin-dashboard') {
-    if (!/^\/admin\/dashboard\/?$/.test(pathname)) return 'none';
-  } else if (/^\/(admin|email)(\/|-|$)/.test(pathname)) return 'none';
-  return theme === 'diwali' || theme === 'holi' ? theme : 'none';
+  const allowedSurface = surface === 'admin-dashboard'
+    ? /^\/admin\/dashboard\/?$/.test(pathname)
+    : !/^\/(admin|email)(\/|-|$)/.test(pathname);
+  const activeTheme = allowedSurface && (theme === 'diwali' || theme === 'holi') ? theme : 'none';
+
+  useEffect(() => {
+    if (activeTheme === 'none') return;
+    void loadFestivalStyles().catch((error) => {
+      console.error('Could not load festival styles.', error);
+    });
+  }, [activeTheme]);
+
+  return activeTheme;
 }

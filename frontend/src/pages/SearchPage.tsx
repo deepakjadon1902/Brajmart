@@ -6,6 +6,7 @@ import { Search as SearchIcon, ArrowLeft } from 'lucide-react';
 import ProductCard from '@/components/product/ProductCard';
 import ProductGridSkeleton from '@/components/product/ProductGridSkeleton';
 import CommerceEmptyState from '@/components/ui/CommerceEmptyState';
+import CatalogLoadError from '@/components/ui/CatalogLoadError';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
@@ -15,7 +16,7 @@ import { trackMetaPixelEvent } from '@/lib/metaPixel';
 const SearchPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get('q') || '');
-  const { searchProducts, products, loading, lastFetchedAt, loadFromApi } = useProductStore();
+  const { searchProducts, products, loading, lastFetchedAt, error, loadFromApi } = useProductStore();
   const trackedSearchRef = useRef('');
   const results = query.length >= 2 ? [...searchProducts(query)].sort(compareProductsByQuality) : [];
   const featuredProducts = [...products].sort(compareProductsByQuality).slice(0, 8);
@@ -52,7 +53,7 @@ const SearchPage = () => {
       } catch {
         // Search analytics should not affect browsing.
       }
-      trackMetaPixelEvent('Search', { search_string: term, content_type: 'product' });
+      trackMetaPixelEvent('Search', { content_type: 'product' });
     }, 700);
     return () => window.clearTimeout(timer);
   }, [query]);
@@ -67,23 +68,24 @@ const SearchPage = () => {
         </div>
 
         {/* Search input */}
-        <div className="relative mx-auto mb-6 max-w-2xl sm:mb-8">
+        <form role="search" aria-label="Search products" onSubmit={(event) => event.preventDefault()} className="relative mx-auto mb-6 max-w-2xl sm:mb-8">
           <SearchIcon size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
-            type="text"
+            type="search"
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="Search Prasadam, Books, Shringar, Malas..."
-            autoFocus
+            aria-label="Search products"
+            enterKeyHint="search"
             className="min-h-12 w-full rounded-xl border border-gold/30 bg-card py-3 pl-11 pr-4 text-sm outline-none transition-colors focus:border-gold sm:rounded-2xl"
           />
-        </div>
+        </form>
 
         {/* Quick search chips */}
         {query.length < 2 && (
           <div className="flex flex-wrap gap-2 justify-center mb-8">
             {['Prasadam', 'Bhagavad Gita', 'Tulsi Mala', 'Ghee', 'Incense', 'Dhoti'].map(t => (
-              <button key={t} onClick={() => setQuery(t)} className="px-4 py-1.5 rounded-full border border-border bg-card text-sm hover:border-gold hover:text-saffron transition-colors">
+            <button key={t} onClick={() => setQuery(t)} className="min-h-11 px-4 py-1.5 rounded-full border border-border bg-card text-sm hover:border-gold hover:text-saffron transition-colors">
                 {t}
               </button>
             ))}
@@ -93,9 +95,13 @@ const SearchPage = () => {
         {/* Results */}
         {query.length >= 2 && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            <p className="text-sm text-muted-foreground mb-4">{results.length} results for "{query}"</p>
+            <p className="text-sm text-muted-foreground mb-4" aria-live="polite">
+              {loading ? `Searching for “${query}”…` : error && products.length === 0 ? 'Search results are temporarily unavailable.' : `${results.length} results for “${query}”`}
+            </p>
             {loading ? (
               <ProductGridSkeleton count={8} />
+            ) : error && products.length === 0 ? (
+              <CatalogLoadError onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }} />
             ) : results.length > 0 ? (
               <div className="product-grid grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,218px)] sm:justify-center sm:gap-3 md:grid-cols-[repeat(auto-fill,236px)] md:gap-4 lg:grid-cols-[repeat(auto-fill,250px)]">
                 {results.map((p, i) => <ProductCard key={p.id} product={p} index={i} variant="compact" />)}
@@ -116,6 +122,8 @@ const SearchPage = () => {
             <h2 className="font-cinzel text-lg font-bold text-foreground mb-4 text-center">Featured Products</h2>
             {loading ? (
               <ProductGridSkeleton count={8} />
+            ) : error && products.length === 0 ? (
+              <CatalogLoadError onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }} />
             ) : (
               <div className="product-grid grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,218px)] sm:justify-center sm:gap-3 md:grid-cols-[repeat(auto-fill,236px)] md:gap-4 lg:grid-cols-[repeat(auto-fill,250px)]">
                 {featuredProducts.map((p, i) => <ProductCard key={p.id} product={p} index={i} variant="compact" />)}

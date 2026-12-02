@@ -25,7 +25,7 @@ const ExclusiveBooks = () => {
           {heroBooks.map((book, index) => (
             <Link
               key={book.id}
-              to="/category/spiritual-books"
+              to="/category/books"
               className={`block h-44 w-24 overflow-hidden rounded-sm border border-gold/30 bg-card shadow-2xl transition-transform hover:-translate-y-1 lg:h-48 lg:w-28 xl:w-32 ${
                 index % 2 === 1 ? 'mt-10' : ''
               }`}

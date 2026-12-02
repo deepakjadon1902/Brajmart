@@ -19,13 +19,13 @@ export const WhyBrajMart = () => (
       <SectionHeader
         tag="WHY BRAJMART"
         title="Devotional shopping, made reassuring"
-        subtitle="Clear pricing, secure payment, careful packing and support for your order journey."
+        subtitle="Clear product information, current delivery details and order support for your shopping journey."
       />
       <div className="grid gap-3 md:grid-cols-3">
         {[
-          { icon: ShieldCheck, title: 'Authentic Selection', text: "Products are curated around BrajMart's devotional catalog and real product data." },
-          { icon: Truck, title: 'Delivery Clarity', text: 'Shipping fees, free-shipping threshold and delivery checks use configured settings.' },
-          { icon: MessageCircle, title: '24/7 Support', text: 'WhatsApp, email, order tracking and customer-service routes stay close at hand.' },
+          { icon: ShieldCheck, title: 'Product information', text: 'Product pages show the listed photos, price, available options and stock status.' },
+          { icon: Truck, title: 'Delivery details', text: 'Check delivery serviceability and current shipping charges by PIN code at checkout.' },
+          { icon: MessageCircle, title: 'Order support', text: 'Use order tracking or BrajMart’s listed contact channels if you need help.' },
         ].map((item) => {
           const Icon = item.icon;
           return (

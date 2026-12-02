@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { productToMetaPixelParams, toPositiveMetaValue, trackMetaPixelEvent } from './metaPixel';
+import { getMetaAttributionContext, productToMetaPixelParams, toPositiveMetaValue, trackMetaPixelEvent } from './metaPixel';
 import type { Product } from '@/types/product';
+
+const consentMock = vi.hoisted(() => ({ hasCookieConsent: vi.fn(() => true) }));
+vi.mock('./cookieConsent', () => consentMock);
 
 const product = (price: number): Product => ({
   id: 'tilak-1',
@@ -16,6 +19,7 @@ const product = (price: number): Product => ({
 
 describe('metaPixel', () => {
   beforeEach(() => {
+    consentMock.hasCookieConsent.mockReturnValue(true);
     window.fbq = vi.fn();
     delete window.__brajmartLoadMarketing;
     global.fetch = vi.fn().mockResolvedValue({
@@ -43,6 +47,44 @@ describe('metaPixel', () => {
     expect(window.fbq).toHaveBeenCalledWith('track', 'AddToCart', { currency: 'INR' }, expect.objectContaining({
       eventID: expect.stringContaining('brajmart.AddToCart.'),
     }));
+  });
+
+  it('does not publish marketing events before optional cookie consent', () => {
+    consentMock.hasCookieConsent.mockReturnValue(false);
+
+    expect(trackMetaPixelEvent('AddToCart', productToMetaPixelParams(product(99)))).toBe('');
+    expect(getMetaAttributionContext()).toEqual({ marketingConsent: false });
+    expect(window.fbq).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('does not load or publish third-party marketing events on free-text search URLs', () => {
+    window.history.replaceState({}, '', '/search?q=person%40example.com');
+
+    expect(trackMetaPixelEvent('Search', { content_type: 'product' })).toBe('');
+    expect(window.fbq).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('omits free-text search terms and query strings from server-side analytics payloads', () => {
+    window.history.replaceState({}, '', '/products?sort=featured');
+
+    trackMetaPixelEvent('Search', { search_string: 'person@example.com', content_type: 'product' }, {
+      userData: { email: 'person@example.com', phone: '+911234567890' },
+    });
+
+    expect(window.fbq).toHaveBeenCalledWith('track', 'Search', {
+      currency: 'INR',
+      content_type: 'product',
+    }, expect.any(Object));
+    const request = vi.mocked(global.fetch).mock.calls[0]?.[1] as RequestInit;
+    const payload = JSON.parse(String(request?.body || '{}'));
+    expect(payload.customData).not.toHaveProperty('search_string');
+    expect(payload.userData).toEqual({ clientUserAgent: window.navigator.userAgent });
+    expect(payload.marketingConsent).toBe(true);
+    expect(payload.eventSourceUrl).toBe(`${window.location.origin}/products`);
+    window.history.replaceState({}, '', '/');
   });
 
   it('sends valid value fields as numbers to Meta Pixel', () => {
@@ -229,7 +271,7 @@ describe('metaPixel', () => {
         expect(url.searchParams.get('cd[content_ids]')).toBe(JSON.stringify(['tilak-1']));
         expect(JSON.parse(url.searchParams.get('cd[contents]') || '[]')).toEqual([{ id: 'tilak-1', item_price: 99, quantity: 1 }]);
       });
-      expect(fallbackUrls[1].searchParams.get('cd[payment_method]')).toBe('Razorpay');
+      expect(fallbackUrls[1].searchParams.has('cd[payment_method]')).toBe(false);
     } finally {
       if (imageSrc) {
         Object.defineProperty(HTMLImageElement.prototype, 'src', imageSrc);

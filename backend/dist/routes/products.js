@@ -10,6 +10,7 @@ const adminAudit_1 = require("../lib/adminAudit");
 const reviewAggregates_1 = require("../lib/reviewAggregates");
 const productHomePlacement_1 = require("../lib/productHomePlacement");
 const catalogEvents_1 = require("../lib/catalogEvents");
+const productTax_1 = require("../lib/productTax");
 const router = (0, express_1.Router)();
 const asFiniteNumber = (value) => {
     const n = typeof value === 'number' ? value : Number(value);
@@ -137,126 +138,18 @@ const getMissingProductColumns = async (cols) => {
         missing[c] = !existing.has(String(c).toLowerCase());
     return missing;
 };
-let ensuredCategorySchema = false;
-const ensureSubcategoriesTable = async () => {
-    await (0, db_1.dbExecute)(`
-    CREATE TABLE IF NOT EXISTS subcategories (
-      id INT NOT NULL AUTO_INCREMENT,
-      category_id INT NOT NULL,
-      name VARCHAR(255) NOT NULL,
-      display_order INT DEFAULT 0,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      PRIMARY KEY (id),
-      KEY idx_subcategories_category_id (category_id),
-      UNIQUE KEY uq_subcategories_category_name (category_id, name)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-  `);
+const checkTaxFields = async (data) => {
+    const error = (0, productTax_1.normalizeProductTaxFields)(data);
+    if (error)
+        return error;
+    if (!['hsnCode', 'unit', 'gstRate'].some((key) => data[key] !== undefined))
+        return null;
+    const missing = await getMissingProductColumns(['hsn_code', 'unit', 'gst_rate']);
+    if (Object.values(missing).some(Boolean))
+        return 'Database schema missing product tax columns. Run backend/sql/migrate_products_invoice_tax.sql and restart the backend.';
+    return null;
 };
-const ensureProductCategorySchema = async () => {
-    if (ensuredCategorySchema)
-        return;
-    const missing = await getMissingProductColumns(['category_id', 'subcategory_id']);
-    if (missing.category_id) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN category_id INT NULL AFTER category');
-    }
-    if (missing.subcategory_id) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN subcategory_id INT NULL AFTER category_id');
-    }
-    await ensureSubcategoriesTable();
-    // Backfill category_id for existing products that only have legacy `category` name.
-    try {
-        await (0, db_1.dbExecute)(`UPDATE products p
-       JOIN categories c ON LOWER(TRIM(p.category)) = LOWER(TRIM(c.name))
-       SET p.category_id = c.id
-       WHERE (p.category_id IS NULL OR p.category_id = 0) AND p.category IS NOT NULL AND p.category <> ''`);
-    }
-    catch {
-        // ignore best-effort backfill errors
-    }
-    ensuredCategorySchema = true;
-};
-const ensureProductVariantColumns = async () => {
-    const missing = await getMissingProductColumns(['sizes', 'size_pricing', 'piece_pricing', 'attributes', 'variant_pricing', 'color_variants']);
-    if (!missing.sizes && !missing.size_pricing && !missing.piece_pricing && !missing.attributes && !missing.variant_pricing && !missing.color_variants)
-        return;
-    // Add columns in a safe order so AFTER clauses work.
-    if (missing.sizes) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN sizes JSON NULL AFTER description');
-    }
-    if (missing.size_pricing) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN size_pricing JSON NULL AFTER sizes');
-    }
-    if (missing.piece_pricing) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN piece_pricing JSON NULL AFTER size_pricing');
-    }
-    if (missing.attributes) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN attributes JSON NULL AFTER piece_pricing');
-    }
-    if (missing.variant_pricing) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN variant_pricing JSON NULL AFTER attributes');
-    }
-    if (missing.color_variants) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN color_variants JSON NULL AFTER variant_pricing');
-    }
-};
-const ensureProductSeoColumns = async () => {
-    const missing = await getMissingProductColumns(['meta_title', 'meta_description']);
-    if (missing.meta_title) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN meta_title VARCHAR(255) NULL AFTER description');
-    }
-    if (missing.meta_description) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN meta_description TEXT NULL AFTER meta_title');
-    }
-};
-const ensureProductCodColumn = async () => {
-    const missing = await getMissingProductColumns(['cod_enabled']);
-    if (missing.cod_enabled) {
-        await (0, db_1.dbExecute)('ALTER TABLE products ADD COLUMN cod_enabled TINYINT(1) NULL AFTER in_stock');
-    }
-};
-let homeSchemaReady = false;
-let homeSchemaRequest = null;
-const ensureProductHomeColumn = async () => {
-    if (homeSchemaReady)
-        return;
-    if (!homeSchemaRequest)
-        homeSchemaRequest = (async () => {
-            const missing = await getMissingProductColumns(['show_on_home', 'home_position']);
-            const definitions = {
-                show_on_home: 'TINYINT(1) NOT NULL DEFAULT 0 AFTER tags',
-                home_position: 'TINYINT UNSIGNED NULL AFTER show_on_home',
-            };
-            for (const [column, definition] of Object.entries(definitions)) {
-                if (!missing[column])
-                    continue;
-                try {
-                    await (0, db_1.dbExecute)(`ALTER TABLE products ADD COLUMN ${column} ${definition}`);
-                }
-                catch (error) {
-                    if (error.code !== 'ER_DUP_FIELDNAME')
-                        throw error;
-                }
-            }
-            homeSchemaReady = true;
-        })().finally(() => { homeSchemaRequest = null; });
-    return homeSchemaRequest;
-};
-const ensureCategoryCodColumn = async () => {
-    const rows = await (0, db_1.dbQuery)(`SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'categories' AND COLUMN_NAME = 'cod_enabled'
-     LIMIT 1`);
-    if (!rows.length) {
-        await (0, db_1.dbExecute)('ALTER TABLE categories ADD COLUMN cod_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER product_count');
-    }
-};
-const ensureCodSchema = async () => {
-    await ensureProductCodColumn();
-    await ensureCategoryCodColumn();
-};
-const ensureProductPlacementSchema = async () => {
-    await ensureProductHomeColumn();
-};
+// Catalog requests rely on reviewed migrations; they must never modify schema or backfill data.
 const variantFieldsProvided = (data) => data?.sizes !== undefined ||
     data?.sizePricing !== undefined ||
     data?.piecePricing !== undefined ||
@@ -271,6 +164,7 @@ const variantSchemaErrorMessage = (missing) => {
     return `Database schema missing product variant columns: ${missingCols.join(', ')}. Run backend/sql/migrate_products_all_variants.sql (safe migration section) and restart the backend.`;
 };
 const mapProductRow = (row) => ({
+    ...(0, productTax_1.productTaxFromRow)(row),
     id: String(row.id),
     _id: String(row.id),
     name: row.name,
@@ -290,6 +184,7 @@ const mapProductRow = (row) => ({
     subcategory: row.subcategory_name !== undefined && row.subcategory_name !== null ? String(row.subcategory_name) : (row.subcategory ?? null),
     rating: Number(row.real_review_count || 0) > 0 ? Number(row.real_rating ?? 0) : Number(row.rating ?? 0),
     reviewCount: Number(row.real_review_count || 0) > 0 ? Number(row.real_review_count ?? 0) : Number(row.review_count ?? 0),
+    hasApprovedReviews: Number(row.real_review_count || 0) > 0,
     badge: row.badge ?? null,
     tags: (0, dbHelpers_1.parseJson)(row.tags, []),
     showOnHome: (0, dbHelpers_1.boolFromDb)(row.show_on_home),
@@ -328,7 +223,7 @@ const mapProductListRow = (row) => ({
     images: (() => {
         const parsed = (0, dbHelpers_1.parseJson)(row.images, []);
         if (Array.isArray(parsed) && parsed.length)
-            return parsed.slice(0, 2);
+            return parsed;
         return row.image ? [row.image] : [];
     })(),
     categoryId: row.category_id !== undefined && row.category_id !== null ? Number(row.category_id) : undefined,
@@ -337,6 +232,7 @@ const mapProductListRow = (row) => ({
     subcategory: row.subcategory_name !== undefined && row.subcategory_name !== null ? String(row.subcategory_name) : (row.subcategory ?? null),
     rating: Number(row.real_review_count || 0) > 0 ? Number(row.real_rating ?? 0) : Number(row.rating ?? 0),
     reviewCount: Number(row.real_review_count || 0) > 0 ? Number(row.real_review_count ?? 0) : Number(row.review_count ?? 0),
+    hasApprovedReviews: Number(row.real_review_count || 0) > 0,
     badge: row.badge ?? null,
     tags: (0, dbHelpers_1.parseJson)(row.tags, []),
     showOnHome: (0, dbHelpers_1.boolFromDb)(row.show_on_home),
@@ -414,6 +310,12 @@ const buildUpdate = (data) => {
         set('low_stock_threshold', Math.max(0, Math.floor(Number(data.lowStockThreshold) || 0)));
     if (data.sku !== undefined)
         set('sku', data.sku);
+    if (data.hsnCode !== undefined)
+        set('hsn_code', data.hsnCode);
+    if (data.unit !== undefined)
+        set('unit', data.unit);
+    if (data.gstRate !== undefined)
+        set('gst_rate', data.gstRate);
     if (data.soldCount !== undefined)
         set('sold_count', data.soldCount);
     if (data.description !== undefined)
@@ -458,10 +360,6 @@ router.get('/', async (req, res) => {
         if (!fresh && listCache && listCache.view === view && (Date.now() - listCache.at) < LIST_CACHE_TTL_MS) {
             return res.json(listCache.data);
         }
-        await ensureProductCategorySchema();
-        await ensureProductSeoColumns();
-        await ensureCodSchema();
-        await ensureProductPlacementSchema();
         const productProjection = view === 'detail'
             ? 'p.*'
             : `p.id, p.name, p.slug, p.price, p.original_price, p.image, p.images,
@@ -488,10 +386,9 @@ router.get('/schema', auth_1.auth, auth_1.adminOnly, async (_req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        await ensureProductPlacementSchema();
         const dbRow = await (0, db_1.dbQuery)('SELECT DATABASE() AS db');
         const database = dbRow?.[0]?.db ?? null;
-        const cols = ['meta_title', 'meta_description', 'cod_enabled', 'show_on_home', 'home_position', 'sizes', 'size_pricing', 'piece_pricing', 'attributes', 'variant_pricing', 'color_variants'];
+        const cols = ['meta_title', 'meta_description', 'cod_enabled', 'show_on_home', 'home_position', 'hsn_code', 'unit', 'gst_rate', 'sizes', 'size_pricing', 'piece_pricing', 'attributes', 'variant_pricing', 'color_variants'];
         const missing = await getMissingProductColumns(cols);
         res.json({
             database,
@@ -510,10 +407,6 @@ router.get('/audit', auth_1.auth, auth_1.adminOnly, async (_req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        await ensureProductCategorySchema();
-        await ensureProductSeoColumns();
-        await ensureCodSchema();
-        await ensureProductPlacementSchema();
         const rows = await (0, db_1.dbQuery)(`SELECT p.*, c.name AS category_name, c.cod_enabled AS category_cod_enabled, s.name AS subcategory_name
        FROM products p
        LEFT JOIN categories c ON p.category_id = c.id
@@ -533,10 +426,6 @@ router.get('/:slug', async (req, res) => {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
         res.setHeader('Cache-Control', 'no-store');
-        await ensureProductCategorySchema();
-        await ensureProductSeoColumns();
-        await ensureCodSchema();
-        await ensureProductPlacementSchema();
         const rows = await (0, db_1.dbQuery)(`SELECT p.*, c.name AS category_name, c.cod_enabled AS category_cod_enabled, s.name AS subcategory_name, ra.real_rating, ra.real_review_count
        FROM products p
        LEFT JOIN categories c ON p.category_id = c.id
@@ -557,11 +446,10 @@ router.post('/', auth_1.auth, auth_1.adminOnly, async (req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        await ensureProductCategorySchema();
-        await ensureProductSeoColumns();
-        await ensureCodSchema();
-        await ensureProductPlacementSchema();
         const data = req.body || {};
+        const taxError = await checkTaxFields(data);
+        if (taxError)
+            return res.status(400).json({ message: taxError });
         (0, productHomePlacement_1.normalizeHomePlacement)(data);
         if (data.sku !== undefined) {
             data.sku = normalizeSku(data.sku);
@@ -589,15 +477,6 @@ router.post('/', auth_1.auth, auth_1.adminOnly, async (req, res) => {
             console.log('POST /products variantPricing count:', Array.isArray(data.variantPricing) ? data.variantPricing.length : 'n/a');
         }
         const wantsVariants = variantFieldsProvided(data);
-        if (wantsVariants) {
-            try {
-                await ensureProductVariantColumns();
-            }
-            catch {
-                // If permissions are restricted, we'll validate below and return a helpful error
-                // instead of silently dropping fields.
-            }
-        }
         // If schema is missing required columns, fail fast with a clear message.
         if (wantsVariants) {
             const missing = await getMissingVariantColumns();
@@ -722,6 +601,9 @@ router.post('/', auth_1.auth, auth_1.adminOnly, async (req, res) => {
             replacedHomeProductIds = await (0, productHomePlacement_1.claimHomePosition)(connection, data, categoryIdToSave);
             const execute = async (sql, params = []) => (await connection.execute(sql, params))[0];
             const created = await insertProduct(execute);
+            const taxUpdate = buildUpdate({ hsnCode: data.hsnCode, unit: data.unit, gstRate: data.gstRate });
+            if (taxUpdate)
+                await execute(`UPDATE products SET ${taxUpdate.sql} WHERE id = ?`, [...taxUpdate.values, created.insertId]);
             await execute('UPDATE products SET home_position = ? WHERE id = ?', [data.homePosition ?? null, created.insertId]);
             return created;
         });
@@ -751,11 +633,10 @@ router.put('/:id', auth_1.auth, auth_1.adminOnly, async (req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        await ensureProductCategorySchema();
-        await ensureProductSeoColumns();
-        await ensureCodSchema();
-        await ensureProductPlacementSchema();
         const body = req.body || {};
+        const taxError = await checkTaxFields(body);
+        if (taxError)
+            return res.status(400).json({ message: taxError });
         (0, productHomePlacement_1.normalizeHomePlacement)(body);
         if (body.sku !== undefined) {
             body.sku = normalizeSku(body.sku);
@@ -840,15 +721,6 @@ router.put('/:id', auth_1.auth, auth_1.adminOnly, async (req, res) => {
                 console.log('PUT /products variantPricing raw:', body.variantPricing);
         }
         const wantsVariants = variantFieldsProvided(body);
-        if (wantsVariants) {
-            try {
-                await ensureProductVariantColumns();
-            }
-            catch {
-                // If permissions are restricted, we'll validate below and return a helpful error
-                // instead of silently dropping fields.
-            }
-        }
         if (wantsVariants) {
             const missing = await getMissingVariantColumns();
             const msg = variantSchemaErrorMessage(missing);
@@ -968,7 +840,6 @@ router.delete('/:id', auth_1.auth, auth_1.adminOnly, async (req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        await ensureProductPlacementSchema();
         const reason = String(req.body?.reason || req.query.reason || 'Product archived by admin').trim().slice(0, 255);
         const actor = (0, adminAudit_1.actorFromRequest)(req);
         let archived = null;

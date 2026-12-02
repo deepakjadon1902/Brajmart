@@ -65,10 +65,11 @@ beforeEach(() => {
   const now = new Date();
   state = {
     connected: true,
-    order: { id: 42, total: 199.99, payment_method: 'Razorpay', items: JSON.stringify([{ id: '101', price: 199.99, quantity: 1 }]), created_at: now },
+    order: { id: 42, total: 199.99, payment_method: 'Razorpay', customer_email: 'buyer@example.com', billing_address: JSON.stringify({ phone: '+911234567890' }), items: JSON.stringify([{ id: '101', price: 199.99, quantity: 1 }]), created_at: now },
     statusRow: { token: 'order_Real42', order_id: 42, amount: 199.99, method: 'Razorpay', status: 'pending' },
     paidRows: [{ token: 'order_Real42', payment_id: 'pay_Real42', transaction_id: 'pay_Real42', amount: 199.99, payment_amount: 199.99, status_updated_at: now, payment_updated_at: now }],
     payment: { id: 'pay_Real42', order_id: 'order_Real42', amount: 19999, currency: 'INR', status: 'captured', captured: true, amount_refunded: 0, created_at: Math.floor(now.getTime() / 1000) },
+    context: { order_id: 42, client_ip: '192.0.2.10', client_user_agent: 'test-agent', fbp: 'fb.1.test', fbc: 'fb.1.click', event_source_url: 'https://www.brajmart.com/checkout?email=buyer%40example.com', external_id: 'marketing-consent-v1' },
     orderPayments: [], queries: [], writes: [], metaCalls: [], gatewayCalls: [], gatewayRequests: [], eventStatus: null,
   };
   process.env.META_CONVERSIONS_API_TOKEN = 'isolated-test-token';
@@ -136,7 +137,7 @@ test('a temporary schema failure can recover without restarting the backend', as
 });
 
 test('public CAPI endpoint rejects a forged Purchase', async () => {
-  const response = await route(meta.default, '/', { eventName: 'Purchase', eventId: 'brajmart.Purchase.order.42', customData: { order_id: 42, value: 199.99 } });
+  const response = await route(meta.default, '/', { eventName: 'Purchase', eventId: 'brajmart.Purchase.order.42', marketingConsent: true, customData: { order_id: 42, value: 199.99 } });
   assert.equal(response.statusCode, 403);
   assert.equal(state.metaCalls.length, 0);
   assert.equal(state.writes.length, 0);
@@ -152,8 +153,57 @@ test('one valid captured payment sends server-owned value, contents and stable e
   assert.equal(event.custom_data.value, 199.99);
   assert.equal(event.custom_data.currency, 'INR');
   assert.deepEqual(event.custom_data.contents, [{ id: '101', quantity: 1, item_price: 199.99 }]);
+  assert.deepEqual(event.user_data, { client_user_agent: 'test-agent' });
+  assert.equal(event.event_source_url, 'https://www.brajmart.com/checkout');
+  assert.equal('payment_id' in event.custom_data, false);
+  assert.equal('payment_method' in event.custom_data, false);
+  assert.equal('payment_type' in event.custom_data, false);
   assert.equal(event.event_time, state.payment.created_at);
   assert.ok(state.gatewayCalls.includes('/v1/payments/pay_Real42'));
+});
+
+test('a verified purchase is not sent to Meta when marketing consent is absent', async () => {
+  state.context = null;
+  const result = await sendPurchase();
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, 'marketing_consent_missing');
+  assert.equal(state.metaCalls.length, 0);
+});
+
+test('Meta order context stores consent and minimal browser metadata without visitor or contact identifiers', async () => {
+  state.writes = [];
+  await meta.captureMetaOrderContext(42, {
+    marketingConsent: true,
+    eventSourceUrl: 'https://www.brajmart.com/checkout?email=buyer%40example.com',
+    clientIp: '192.0.2.10', clientUserAgent: 'test-agent', fbp: 'fb.1.test', fbc: 'fb.1.click',
+    email: 'buyer@example.com', phone: '+911234567890',
+  }, { headers: {} });
+  const insert = state.writes.find(({ sql }) => sql.includes('INSERT INTO meta_order_contexts'));
+  assert.deepEqual(insert?.params, ['42', 'test-agent', 'https://www.brajmart.com/checkout', 'marketing-consent-v1']);
+
+  state.writes = [];
+  await meta.captureMetaOrderContext(42, { marketingConsent: false }, { headers: {} });
+  assert.ok(state.writes.some(({ sql }) => sql.includes('DELETE FROM meta_order_contexts')));
+});
+
+test('public CAPI events require consent and strip customer and payment fields', async () => {
+  const denied = await route(meta.default, '/', { eventName: 'AddToCart', eventId: 'cart-no-consent', customData: { value: 20 } });
+  assert.equal(denied.statusCode, 403);
+
+  const accepted = await route(meta.default, '/', {
+    eventName: 'AddToCart', eventId: 'cart-consented', marketingConsent: true,
+    eventSourceUrl: 'https://www.brajmart.com/products?email=buyer%40example.com',
+    userData: { email: 'buyer@example.com', phone: '+911234567890', clientIp: '192.0.2.10', clientUserAgent: 'test-agent' },
+    customData: { value: 20, email: 'buyer@example.com', payment_id: 'pay_Real42', contents: [{ id: '101', quantity: 1, phone: '+911234567890' }] },
+  });
+  assert.equal(accepted.statusCode, 200);
+  const event = state.metaCalls[0].data[0];
+  assert.deepEqual(event.user_data, { client_user_agent: 'test-agent' });
+  assert.deepEqual(event.custom_data, { value: 20, contents: [{ id: '101', quantity: 1 }] });
+  assert.equal(event.event_source_url, 'https://www.brajmart.com/products');
+  assert.ok(!JSON.stringify(event).includes('buyer@example.com'));
+  assert.ok(!JSON.stringify(event).includes('192.0.2.10'));
+  assert.ok(!JSON.stringify(event).includes('pay_Real42'));
 });
 
 for (const status of ['created', 'authorized', 'failed', 'refunded']) {
@@ -396,23 +446,20 @@ test('malformed Meta success response is not recorded as sent', async () => {
   assert.equal(result.ok, false);
   assert.equal(state.eventStatus, 'failed');
 });
-test('customer identifiers are normalized and hashed while browser IDs remain unchanged', async () => {
+test('Meta Purchase sends consented user agent without contact, cookie, IP, or payment identifiers', async () => {
   state.order.customer_email = '  TEST@Example.Com  ';
   state.order.billing_address = JSON.stringify({ mobile: '98765 43210' });
-  state.context = { client_ip: '203.0.113.10', client_user_agent: 'Isolated QA Browser', fbp: 'fb.1.1700000000000.123456789', fbc: 'fb.1.1700000000000.test-click', event_source_url: 'https://www.brajmart.com/checkout', external_id: 'Customer-42' };
+  state.context = { client_ip: '203.0.113.10', client_user_agent: 'Isolated QA Browser', fbp: 'fb.1.1700000000000.123456789', fbc: 'fb.1.1700000000000.test-click', event_source_url: 'https://www.brajmart.com/checkout', external_id: 'marketing-consent-v1' };
   await sendPurchase();
   const event = state.metaCalls[0].data[0];
-  const hash = (value) => crypto.createHash('sha256').update(value).digest('hex');
-  assert.deepEqual(event.user_data.em, [hash('test@example.com')]);
-  assert.deepEqual(event.user_data.ph, [hash('919876543210')]);
-  assert.equal(event.user_data.fbp, state.context.fbp);
-  assert.equal(event.user_data.fbc, state.context.fbc);
-  assert.equal(event.user_data.client_ip_address, '203.0.113.10');
-  assert.equal(event.user_data.client_user_agent, 'Isolated QA Browser');
+  assert.deepEqual(event.user_data, { client_user_agent: 'Isolated QA Browser' });
   assert.equal(event.event_source_url, 'https://www.brajmart.com/checkout');
   assert.equal(event.action_source, 'website');
   assert.ok(!JSON.stringify(event).includes('TEST@Example.Com'));
   assert.ok(!JSON.stringify(event).includes('98765 43210'));
+  assert.ok(!JSON.stringify(event).includes('fb.1.1700000000000'));
+  assert.ok(!JSON.stringify(event).includes('203.0.113.10'));
+  assert.ok(!JSON.stringify(event).includes('pay_Real42'));
 });
 test('Meta endpoint uses the configured dataset and API version', async () => {
   process.env.META_PIXEL_ID = '1234567890123456';
@@ -454,10 +501,10 @@ test('simultaneous retries recover an abandoned pending Purchase with the same e
   assert.equal(state.eventStatus, 'sent');
 });
 
-test('BLOB-encoded addresses retain hashed purchase matching data', async () => {
+test('BLOB-encoded addresses are not sent to Meta', async () => {
   state.order.billing_address = Buffer.from(JSON.stringify({ mobile: '9876543210' }));
   await sendPurchase();
-  assert.deepEqual(state.metaCalls[0].data[0].user_data.ph, [crypto.createHash('sha256').update('919876543210').digest('hex')]);
+  assert.deepEqual(state.metaCalls[0].data[0].user_data, { client_user_agent: 'test-agent' });
 });
 
 test('a repeated signed paid callback retries a failed Meta delivery without recreating the order', async () => {

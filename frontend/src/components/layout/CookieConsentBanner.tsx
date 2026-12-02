@@ -1,6 +1,6 @@
 import { Check, ShieldCheck, X } from 'lucide-react';
-import { useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { acceptCookieConsent, dismissCookieNotice, hasSeenCookieNotice } from '@/lib/cookieConsent';
 
 type CookieConsentBannerProps = {
@@ -10,6 +10,12 @@ type CookieConsentBannerProps = {
 const CookieConsentBanner = ({ onAccept }: CookieConsentBannerProps) => {
   const [visible, setVisible] = useState(() => !hasSeenCookieNotice());
   const location = useLocation();
+
+  useEffect(() => {
+    const openPreferences = () => setVisible(true);
+    window.addEventListener('brajmart:open-cookie-preferences', openPreferences);
+    return () => window.removeEventListener('brajmart:open-cookie-preferences', openPreferences);
+  }, []);
 
   if (!visible || location.pathname.startsWith('/admin')) return null;
 
@@ -34,23 +40,24 @@ const CookieConsentBanner = ({ onAccept }: CookieConsentBannerProps) => {
           <ShieldCheck size={18} />
         </div>
         <div className="min-w-0 flex-1">
-          <h2 className="font-cinzel text-sm font-bold text-foreground sm:text-base">Make Brajmart faster for you</h2>
+          <h2 className="font-cinzel text-sm font-bold text-foreground sm:text-base">Your cookie choices</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground sm:text-sm">
-            We use essential cookies plus local browser memory to keep your cart, wishlist, checkout progress, and frequently viewed pages ready faster.
+            Essential browser storage keeps your cart, wishlist, and checkout progress available. Accept to allow optional analytics and advertising tags. You can continue without accepting.{' '}
+            <Link to="/privacy-policy" className="font-semibold text-saffron underline underline-offset-2">Privacy Policy</Link>
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleAccept}
-              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-saffron px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-saffron/90 focus:outline-none focus:ring-2 focus:ring-saffron focus:ring-offset-2"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-saffron px-4 text-sm font-bold text-primary-foreground shadow-sm transition-colors hover:bg-saffron/90 focus:outline-none focus:ring-2 focus:ring-saffron focus:ring-offset-2"
             >
               <Check size={16} />
-              Accept cookies
+              Accept optional cookies
             </button>
             <button
               type="button"
               onClick={handleClose}
-              className="inline-flex min-h-10 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
+              className="inline-flex min-h-11 items-center justify-center rounded-md border border-border bg-background px-4 text-sm font-semibold text-foreground transition-colors hover:bg-muted focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
             >
               Not now
             </button>
@@ -59,7 +66,7 @@ const CookieConsentBanner = ({ onAccept }: CookieConsentBannerProps) => {
         <button
           type="button"
           onClick={handleClose}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           aria-label="Close cookie notice"
         >
           <X size={16} />

@@ -1,5 +1,4 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import './festival.css';
 
 // Stable geometry keeps prerender/hydration identical. CSS handles the launch,
 // radial expansion and falling embers; no animation loop or canvas is needed.

@@ -2,17 +2,17 @@ export const productTrustFaqs = [
   {
     question: 'How does BrajMart choose devotional products?',
     answer:
-      'BrajMart curates items for daily devotion, puja, gifting and Braj-inspired living, with a focus on useful products and clear presentation.',
+      'BrajMart does not publish a product-selection policy. The catalog includes items for puja, gifting, reading and daily devotional use; review each listing for details about the specific item.',
   },
   {
     question: 'Are the products authentic and trustworthy?',
     answer:
-      'Products are shown with clear names, images, prices, categories, stock status and buying options, with support available before ordering.',
+      'Review the product description and any sourcing details shown on its page. If you need information that is not listed, contact BrajMart support before ordering.',
   },
   {
     question: 'How do you think about purity for puja items?',
     answer:
-      'Purity is treated with respect through clean product presentation, careful packing focus and clear descriptions for devotional use.',
+      'Check the individual listing for ingredient or material details. If a detail you need is not shown, ask BrajMart support before purchasing.',
   },
   {
     question: 'Can I buy these for mandir use, gifting or sadhana?',
@@ -53,6 +53,31 @@ export const productTrustFaqs = [
     question: 'Can I pay cash on delivery for Prasadam?',
     answer:
       'Orders that include Prasadam require online payment. For other orders, checkout shows whether cash on delivery is available for your items and PIN code.',
+  },
+  {
+    question: 'Can I add products from different categories to one BrajMart order?',
+    answer:
+      'Yes. Add the products you want to your cart, then review the selected items and quantities in the cart before continuing to checkout.',
+  },
+  {
+    question: 'How can I change an item’s quantity before checkout?',
+    answer:
+      'Open your cart to increase or decrease an item’s quantity or remove it. Checkout checks the current price and availability before payment.',
+  },
+  {
+    question: 'How do I select a size or pack option for a product?',
+    answer:
+      'Choose from the size or pack options shown on that product’s page before adding it to your cart. Available choices vary by product.',
+  },
+  {
+    question: 'Can a product option change the price?',
+    answer:
+      'Some sizes or pack options have different prices. Check the price displayed for your selected option before adding the product to your cart.',
+  },
+  {
+    question: 'Where can I review the final amount before placing an order?',
+    answer:
+      'At checkout, review the item subtotal, shipping and packaging amounts, any applied discount or COD charge, and the payable total shown for your order.',
   },
 ] as const;
 

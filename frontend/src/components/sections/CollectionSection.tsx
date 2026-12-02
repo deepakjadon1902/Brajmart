@@ -57,7 +57,7 @@ const CollectionSection = ({
           </Link>
         </div>
       )}
-      <ProductCarousel products={visibleProducts} priority={priority} viewAllLink={viewAllLink} />
+      <ProductCarousel products={visibleProducts} priority={priority} viewAllLink={viewAllLink} listId={viewAllLink || title.toLowerCase().replace(/[^a-z0-9]+/g, '-')} listName={title} />
     </div>
   </section>
   );

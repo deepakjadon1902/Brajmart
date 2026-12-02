@@ -2,13 +2,14 @@ import { Outlet, useNavigate, Link, useLocation, Navigate } from 'react-router-d
 import { useAdminStore } from '@/store/adminStore';
 import {
   LayoutDashboard, Users, ShoppingBag, Package, Truck, CreditCard,
-  Tags, BarChart3, LogOut, Settings, ChevronRight, Menu, X, PenLine, HeartHandshake, Boxes, ShieldCheck, MessageSquare, PackagePlus,
+  Tags, BarChart3, LogOut, Settings, ChevronRight, Menu, X, PenLine, HeartHandshake, Boxes, ShieldCheck, MessageSquare, PackagePlus, TrendingUp,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 const navItems = [
   { label: 'Dashboard', icon: LayoutDashboard, path: '/admin/dashboard' },
   { label: 'Analytics', icon: BarChart3, path: '/admin/analytics' },
+  { label: 'Growth readiness', icon: TrendingUp, path: '/admin/growth' },
   { label: 'Users', icon: Users, path: '/admin/users' },
   { label: 'Cart & Favorite', icon: HeartHandshake, path: '/admin/cart-favorites' },
   { label: 'Pending Payments', icon: CreditCard, path: '/admin/pending-payments' },

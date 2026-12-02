@@ -6,22 +6,29 @@ import { useProductStore, categorySlugMap, categoryToSlug } from '@/store/produc
 import ProductCard from '@/components/product/ProductCard';
 import ProductGridSkeleton from '@/components/product/ProductGridSkeleton';
 import CommerceEmptyState from '@/components/ui/CommerceEmptyState';
+import CatalogLoadError from '@/components/ui/CatalogLoadError';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
 import Navbar from '@/components/layout/Navbar';
 import CategoryNavbar from '@/components/layout/CategoryNavbar';
 import Footer from '@/components/layout/Footer';
 import SEO from '@/components/seo/SEO';
-import { breadcrumbSchema, categorySeo } from '@/lib/seo';
+import { breadcrumbSchema } from '@/lib/seo';
+import { categorySeo } from '@/lib/categorySeo';
 import { compareProductsByQuality } from '@/utils/productPresentation';
+import { useTrackGoogleItemList } from '@/lib/googleCommerce';
 
 const displayCategoryName = (name: string) =>
   (name || '').trim().toLowerCase() === 'best selling' ? 'Most Selling Products' : name;
 
 const CategoryPage = () => {
   const { slug, subSlug } = useParams();
-  const { getProductsByCategory, getProductsBySubcategory, categories, loading, lastFetchedAt, error, loadFromApi } = useProductStore();
-  const catMeta = categories.find(c => categoryToSlug(c.name) === slug);
-  const categoryName = catMeta?.name || (slug && categorySlugMap[slug]) || (slug ? slug.replace(/-/g, ' ') : '');
+  const { getProductsByCategory, getProductsBySubcategory, products: catalogProducts, categories, loading, lastFetchedAt, error, loadFromApi } = useProductStore();
+  const mappedCategoryName = slug ? categorySlugMap[slug] : undefined;
+  const catMeta = categories.find(c =>
+    categoryToSlug(c.name) === slug ||
+    (mappedCategoryName && categoryToSlug(c.name) === categoryToSlug(mappedCategoryName))
+  );
+  const categoryName = catMeta?.name || mappedCategoryName || (slug ? slug.replace(/-/g, ' ') : '');
 
   const subMeta = subSlug
     ? (catMeta?.subcategories || []).find((s) => categoryToSlug(s.name) === subSlug)
@@ -39,9 +46,32 @@ const CategoryPage = () => {
   const categoryIsMissing = !loading && hasAttemptedCatalogLoad && !catMeta && products.length === 0;
   const subcategoryIsMissing = Boolean(subSlug) && !subMeta && !loading && hasAttemptedCatalogLoad;
   const visibleCategoryName = displayCategoryName(categoryName || 'Devotional Products');
-  const seo = categorySeo(visibleCategoryName, subcategoryName, products.length);
+  const productListRef = useTrackGoogleItemList(
+    products,
+    `category-${categoryToSlug(categoryName || slug || '')}${subSlug ? `-${categoryToSlug(subMeta?.name || subSlug)}` : ''}`,
+    visibleCategoryName,
+  );
+  const seo = categorySeo(visibleCategoryName, subcategoryName);
   const pageName = seo.pageTitle;
-  const path = subSlug ? `/category/${slug}/${subSlug}` : `/category/${slug || ''}`;
+  const canonicalCategorySlug = categoryToSlug(categoryName || slug || '');
+  const canonicalSubcategorySlug = subSlug
+    ? categoryToSlug(subMeta?.name || subcategoryName || subSlug)
+    : '';
+  const path = canonicalSubcategorySlug
+    ? `/category/${canonicalCategorySlug}/${canonicalSubcategorySlug}`
+    : `/category/${canonicalCategorySlug}`;
+  const editorialGuide = canonicalSubcategorySlug === 'kanthi-mala'
+    ? { title: 'How to Choose and Care for a Tulsi Kanthi Mala', path: '/blog/how-to-choose-and-care-for-a-tulsi-kanthi-mala', summary: 'Compare listing details and follow item-specific care guidance.' }
+    : canonicalCategorySlug === 'books' && canonicalSubcategorySlug === 'bhagavad-gita'
+      ? { title: 'How to Choose a Bhagavad Gita Edition', path: '/blog/how-to-choose-a-bhagavad-gita-edition', summary: 'A checklist for comparing language and edition information.' }
+      : !canonicalSubcategorySlug && canonicalCategorySlug === 'incense-pooja-items'
+        ? { title: 'Daily Pooja Essentials: A Practical Shopping Checklist', path: '/blog/daily-pooja-essentials-checklist', summary: 'Organize a list around your household needs and compare product details.' }
+        : null;
+  const breadcrumbItems = [
+    { name: 'Home', path: '/' },
+    ...(subSlug ? [{ name: displayCategoryName(categoryName), path: `/category/${canonicalCategorySlug}` }] : []),
+    { name: pageName, path },
+  ];
   const collectionSchema = {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
@@ -53,7 +83,7 @@ const CategoryPage = () => {
         '@type': 'ListItem',
         position: index + 1,
         url: `https://www.brajmart.com/product/${product.slug}`,
-        name: product.name,
+        name: String(product.name || '').replace(/\s+/g, ' ').trim(),
       })),
     },
   };
@@ -66,12 +96,8 @@ const CategoryPage = () => {
         path={path}
         robots={categoryIsMissing || subcategoryIsMissing ? 'noindex,follow' : 'index,follow'}
         schema={[
-          breadcrumbSchema([
-            { name: 'Home', path: '/' },
-            { name: 'Categories', path: '/categories' },
-            { name: pageName, path },
-          ]),
-          collectionSchema,
+          breadcrumbSchema(breadcrumbItems),
+          ...(products.length ? [collectionSchema] : []),
         ]}
       />
       <AnnouncementBar />
@@ -85,17 +111,29 @@ const CategoryPage = () => {
             <div className="flex items-center gap-2 text-sm text-muted-foreground mb-2">
               <Link to="/" className="hover:text-saffron">Home</Link>
               <span>/</span>
-              <span className="text-foreground">{displayCategoryName(categoryName || 'Category')}</span>
-              {subSlug && (
+              {subSlug ? (
                 <>
+                  <Link to={`/category/${canonicalCategorySlug}`} className="hover:text-saffron">
+                    {displayCategoryName(categoryName || 'Category')}
+                  </Link>
                   <span>/</span>
-                  <span className="text-foreground">{subcategoryName || 'Subcategory'}</span>
+                  <span aria-current="page" className="text-foreground">{subcategoryName || 'Subcategory'}</span>
                 </>
+              ) : (
+                <span aria-current="page" className="text-foreground">{displayCategoryName(categoryName || 'Category')}</span>
               )}
             </div>
             <div className="flex items-center gap-3">
               {catMeta && (catMeta.icon?.startsWith('data:') || catMeta.icon?.startsWith('http') || catMeta.icon?.startsWith('/uploads')) ? (
-                <img src={catMeta.icon} alt={catMeta.name} className="w-12 h-12 rounded-full object-cover border border-border" />
+                <img
+                  src={catMeta.icon}
+                  alt={catMeta.name}
+                  width={48}
+                  height={48}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-12 h-12 rounded-full object-cover border border-border"
+                />
               ) : (
                 catMeta && <span className="text-4xl">{catMeta.icon}</span>
               )}
@@ -117,6 +155,15 @@ const CategoryPage = () => {
                 )}
               </div>
             </div>
+            {editorialGuide && (
+              <aside aria-label="Related shopping guide" className="mt-5 max-w-3xl rounded-xl border border-border bg-card/70 px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Related guide</p>
+                <Link to={editorialGuide.path} className="mt-1 inline-block font-semibold text-saffron underline-offset-4 hover:underline">
+                  {editorialGuide.title}
+                </Link>
+                <p className="mt-1 text-sm text-muted-foreground">{editorialGuide.summary}</p>
+              </aside>
+            )}
             {!subSlug && catMeta?.subcategories?.length ? (
               <div className="mt-5 flex flex-wrap gap-2">
                 {catMeta.subcategories.map((sub) => (
@@ -138,10 +185,12 @@ const CategoryPage = () => {
       <div className="container mx-auto px-4 py-8">
         {loading ? (
           <ProductGridSkeleton count={10} />
+        ) : error && catalogProducts.length === 0 ? (
+          <CatalogLoadError onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }} />
         ) : products.length > 0 ? (
-          <div className="product-grid grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,218px)] sm:justify-center sm:gap-3 md:grid-cols-[repeat(auto-fill,236px)] md:gap-4 lg:grid-cols-[repeat(auto-fill,250px)] xl:grid-cols-5">
+          <div ref={productListRef} className="product-grid grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,218px)] sm:justify-center sm:gap-3 md:grid-cols-[repeat(auto-fill,236px)] md:gap-4 lg:grid-cols-[repeat(auto-fill,250px)] xl:grid-cols-5">
             {products.map((product, i) => (
-              <ProductCard key={product.id} product={product} index={i} variant="compact" />
+              <ProductCard key={product.id} product={product} index={i} variant="compact" priority={i < 2} />
             ))}
           </div>
         ) : (

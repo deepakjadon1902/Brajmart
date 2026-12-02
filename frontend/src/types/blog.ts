@@ -7,8 +7,10 @@ export interface BlogPost {
   slug: string;
   excerpt?: string;
   content?: string;
+  contentFormat?: 'markdown';
   category?: string;
   coverImage?: string;
+  coverImageAlt?: string;
   author?: string;
   readTime?: number;
   status?: BlogStatus;

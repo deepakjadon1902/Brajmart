@@ -245,7 +245,9 @@ for (const route of routes) {
   const heroPreload = route === '/' ? getHomeHeroPreload(routeData) : '';
   const html = stripManagedHead(template)
     .replace('</head>', `${head}\n${heroPreload}\n${initialDataScript}\n</head>`)
-    .replace('<div id="root"></div>', `<div id="root">${appHtml}</div>`);
+    .replace('<div id="root"></div>', `<div id="root">${appHtml}</div>`)
+    // React streaming must not leave NUL control bytes in visible HTML text.
+    .replace(/\u0000/g, '');
   const output = route === '/'
     ? path.join(dist, 'index.html')
     : path.join(dist, ...route.split('/').filter(Boolean), 'index.html');
@@ -268,7 +270,8 @@ const { appHtml: notFoundHtml, head: notFoundHead } = await renderCatalogPage(re
 const notFoundInitialData = `<script>window.__BRAJMART_INITIAL_DATA__=${serialize(notFoundData)};</script>`;
 const notFoundDocument = stripManagedHead(template)
   .replace('</head>', `${notFoundHead}\n${notFoundInitialData}\n</head>`)
-  .replace('<div id="root"></div>', `<div id="root">${notFoundHtml}</div>`);
+  .replace('<div id="root"></div>', `<div id="root">${notFoundHtml}</div>`)
+  .replace(/\u0000/g, '');
 await fs.writeFile(path.join(dist, '404.html'), notFoundDocument);
 
 console.log(`Pre-rendered complete React HTML for ${routes.length} public routes (${productPages.length} products).`);

@@ -15,6 +15,8 @@ describe('actual HTML Meta Pixel guards', () => {
   beforeEach(() => {
     dom = new JSDOM(html, { url: 'https://www.brajmart.com/payment-status/order_Fake', runScripts: 'outside-only' });
     const win = dom.window;
+    win.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: '2026-10' }));
+    win.document.cookie = 'brajmart-cookie-consent=accepted:2026-10; path=/';
     rawFbq = vi.fn();
     rawFetch = vi.fn().mockResolvedValue({ ok: true });
     rawBeacon = vi.fn().mockReturnValue(true);

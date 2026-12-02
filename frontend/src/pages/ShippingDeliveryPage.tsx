@@ -1,94 +1,104 @@
+import { Clock, IndianRupee, MapPin, Package, Shield, Truck } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
 import { ScrollReveal } from '@/components/ui/ScrollReveal';
-import { Truck, Clock, MapPin, Package, IndianRupee, Shield } from 'lucide-react';
 import { useSettingsStore } from '@/store/settingsStore';
 import { formatPrice } from '@/utils/formatPrice';
 
-const getPolicies = (shippingFee: number, freeShippingThreshold: number) => [
-  { icon: Truck, title: 'Standard Delivery', desc: '5-7 business days across India.' },
-  { icon: Clock, title: 'Express Delivery', desc: '2-3 business days in select metro cities. ₹99 flat fee.' },
-  { icon: Package, title: 'Prasadam Priority', desc: 'All Prasadam orders are dispatched within 24 hours for freshness.' },
-  { icon: MapPin, title: 'Pan-India Coverage', desc: 'We deliver to 25,000+ pin codes across all Indian states and UTs.' },
-  {
-    icon: IndianRupee,
-    title: 'Shipping Charges',
-    desc: shippingFee === 0
-      ? 'Standard shipping is free on all orders.'
-      : `${formatPrice(shippingFee)} flat rate below ${formatPrice(freeShippingThreshold)}. Free standard shipping on orders of ${formatPrice(freeShippingThreshold)} or more.`,
-  },
-  { icon: Shield, title: 'Safe Packaging', desc: 'All items are packed with care — fragile products get extra cushioning.' },
-];
-
 const ShippingDeliveryPage = () => {
-  const { shippingFee, freeShippingThreshold } = useSettingsStore((state) => state.settings);
-  const policies = getPolicies(shippingFee, freeShippingThreshold);
+  const { settings } = useSettingsStore((state) => state);
+  const freeShippingThreshold = Number(settings.freeShippingThreshold) > 0
+    ? Number(settings.freeShippingThreshold)
+    : 299;
+  const shippingFee = Math.max(0, Number(settings.shippingFee) || 0);
+  const deliveryMin = Math.max(1, Number(settings.deliveryEtaMinDays) || 3);
+  const deliveryMax = Math.max(deliveryMin, Number(settings.deliveryEtaMaxDays) || 7);
 
-  return <div className="min-h-screen bg-background">
-    <Navbar />
+  const policies = [
+    {
+      icon: Truck,
+      title: 'Delivery estimate',
+      desc: `Product pages show an estimate of ${deliveryMin}-${deliveryMax} working days after dispatch. Actual timing can vary by destination.`,
+    },
+    {
+      icon: MapPin,
+      title: 'PIN-code serviceability',
+      desc: 'Enter your delivery PIN code at checkout to check whether service is available for your address.',
+    },
+    {
+      icon: Package,
+      title: 'Prasadam orders',
+      desc: 'Orders that include Prasadam require online payment. Review the product listing and checkout details for your order.',
+    },
+    {
+      icon: Clock,
+      title: 'Order tracking',
+      desc: 'Use the Track Order page to view the order and shipment status updates available for your purchase.',
+    },
+    {
+      icon: IndianRupee,
+      title: 'Shipping charges',
+      desc: shippingFee === 0
+        ? 'Standard shipping is free on all orders.'
+        : `${formatPrice(shippingFee)} flat rate below ${formatPrice(freeShippingThreshold)}. Free standard shipping on orders of ${formatPrice(freeShippingThreshold)} or more.`,
+    },
+    {
+      icon: Shield,
+      title: 'Order total',
+      desc: 'Cart and checkout show the current item subtotal, shipping and packaging charges, discounts and any applicable COD fee before order placement.',
+    },
+  ];
 
-    <section className="relative bg-maroon-dark text-primary-foreground py-8 md:py-12">
-      <div className="container mx-auto px-4 text-center">
-        <ScrollReveal>
-          <p className="text-gold font-cinzel tracking-[0.2em] text-sm mb-4">DELIVERY INFORMATION</p>
-          <h1 className="font-cinzel text-3xl md:text-5xl font-bold mb-4  text-white">Shipping & Delivery</h1>
-          <p className="text-primary-foreground/70 max-w-xl mx-auto">We bring the blessings of Vrindavan to your doorstep — with speed, care, and devotion.</p>
-        </ScrollReveal>
-      </div>
-    </section>
-
-    <section className="py-16 bg-background">
-      <div className="container mx-auto px-4">
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6 max-w-5xl mx-auto mb-16">
-          {policies.map((p, i) => (
-            <ScrollReveal key={p.title} delay={i * 0.08}>
-              <div className="bg-card rounded-2xl border border-border p-6 hover:border-gold/40 hover:shadow-lg transition-all duration-300">
-                <div className="w-12 h-12 rounded-xl bg-saffron/10 flex items-center justify-center mb-4">
-                  <p.icon size={22} className="text-saffron" />
-                </div>
-                <h3 className="font-cinzel font-bold text-foreground mb-2">{p.title}</h3>
-                <p className="text-muted-foreground text-sm leading-relaxed">{p.desc}</p>
-              </div>
-            </ScrollReveal>
-          ))}
+  return (
+    <div className="min-h-screen bg-background">
+      <Navbar />
+      <section className="relative bg-maroon-dark py-8 text-primary-foreground md:py-12">
+        <div className="container mx-auto px-4 text-center">
+          <ScrollReveal>
+            <p className="mb-4 font-cinzel text-sm tracking-[0.2em] text-gold">DELIVERY INFORMATION</p>
+            <h1 className="mb-4 font-cinzel text-3xl font-bold text-white md:text-5xl">Shipping & Delivery</h1>
+            <p className="mx-auto max-w-2xl text-primary-foreground/75">
+              Check delivery availability and the current charges for your address before placing an order.
+            </p>
+          </ScrollReveal>
         </div>
+      </section>
 
-        <ScrollReveal>
-          <div className="max-w-3xl mx-auto bg-pearl rounded-2xl p-8 border border-border">
-            <h2 className="font-cinzel text-xl font-bold text-foreground mb-6">Delivery Timeline</h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border">
-                    <th className="text-left py-3 text-muted-foreground font-medium">Region</th>
-                    <th className="text-left py-3 text-muted-foreground font-medium">Standard</th>
-                    <th className="text-left py-3 text-muted-foreground font-medium">Express</th>
-                  </tr>
-                </thead>
-                <tbody className="text-foreground">
-                  {[
-                    ['Delhi NCR, UP, Haryana', '3-4 days', '1-2 days'],
-                    ['Metro Cities (Mumbai, Bangalore, etc.)', '4-5 days', '2-3 days'],
-                    ['Tier 2 Cities', '5-7 days', '3-4 days'],
-                    ['Remote / Rural Areas', '7-10 days', 'Not available'],
-                    ['North-East India', '7-12 days', 'Not available'],
-                  ].map(([region, std, exp]) => (
-                    <tr key={region} className="border-b border-border/50">
-                      <td className="py-3 font-medium">{region}</td>
-                      <td className="py-3">{std}</td>
-                      <td className="py-3">{exp}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+      <main className="bg-background py-10 md:py-14">
+        <div className="container mx-auto px-4">
+          <div className="mx-auto grid max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {policies.map((item, index) => (
+              <ScrollReveal key={item.title} delay={index * 0.04}>
+                <article className="h-full rounded-2xl border border-border bg-card p-5 transition hover:border-gold/40 hover:shadow-md sm:p-6">
+                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-saffron/10">
+                    <item.icon size={22} className="text-saffron" aria-hidden="true" />
+                  </div>
+                  <h2 className="mb-2 font-cinzel font-bold text-foreground">{item.title}</h2>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{item.desc}</p>
+                </article>
+              </ScrollReveal>
+            ))}
           </div>
-        </ScrollReveal>
-      </div>
-    </section>
 
-    <Footer />
-  </div>;
+          <ScrollReveal>
+            <section className="mx-auto mt-8 max-w-5xl rounded-2xl border border-border bg-pearl p-5 sm:p-7">
+              <h2 className="font-cinzel text-xl font-bold text-foreground">Before placing an order</h2>
+              <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+                Review the product page estimate and use your delivery PIN code in checkout to check serviceability. The final payable amount is shown before you continue to payment.
+              </p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <Link to="/products" className="rounded-lg bg-maroon px-4 py-2.5 text-sm font-bold text-white hover:bg-saffron">Browse products</Link>
+                <Link to="/track-order" className="rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-bold text-foreground hover:border-gold/50">Track an order</Link>
+                <Link to="/contact" className="rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-bold text-foreground hover:border-gold/50">Contact support</Link>
+              </div>
+            </section>
+          </ScrollReveal>
+        </div>
+      </main>
+      <Footer />
+    </div>
+  );
 };
 
 export default ShippingDeliveryPage;

@@ -23,13 +23,36 @@
         return rawDataLayerPush.apply(this, entries);
       };
       window.gtag = function () { if (!isBrowserPurchase(arguments)) window.dataLayer.push(arguments); };
+      window.gtag('consent', 'default', {
+        analytics_storage: 'denied',
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied'
+      });
       (function () {
         var loaded = false;
+        var BRAJMART_CONSENT_VERSION = '2026-10';
+        var BRAJMART_GA4_MEASUREMENT_ID = "__BRAJMART_GA4_MEASUREMENT_ID__";
         var loadScript = function (src) {
           var script = document.createElement('script');
           script.async = true;
           script.src = src;
           document.head.appendChild(script);
+        };
+        var hasOptionalConsent = function () {
+          var cookieValue = '';
+          try {
+            var consentCookie = document.cookie.split(';').map(function (cookie) { return cookie.trim(); })
+              .find(function (cookie) { return cookie.indexOf('brajmart-cookie-consent=') === 0; });
+            cookieValue = consentCookie ? decodeURIComponent(consentCookie.slice('brajmart-cookie-consent='.length)) : '';
+          } catch (error) {}
+          try {
+            var consentRecord = JSON.parse(window.localStorage.getItem('brajmart-cookie-consent') || 'null');
+            if (consentRecord && typeof consentRecord === 'object') {
+              return Boolean(consentRecord.version === BRAJMART_CONSENT_VERSION && consentRecord.accepted === true);
+            }
+          } catch (error) {}
+          return cookieValue === 'accepted:' + BRAJMART_CONSENT_VERSION || cookieValue === 'accepted';
         };
         var BRAJMART_META_PIXEL_ID = '1824114108557446';
         (function () {
@@ -201,10 +224,15 @@
         })();
 
         var loadMarketing = function () {
-          // Recovery capabilities are temporarily held in same-origin browser
-          // storage while authentication may be required. Do not load third
-          // party analytics or marketing scripts on these two routes.
-          if (window.__brajmartIsRecoveryRoute) return;
+          // Keep authentication recovery and free-text search query strings
+          // out of third-party analytics/marketing page URLs.
+          if (!hasOptionalConsent() || window.__brajmartIsRecoveryRoute || window.location.pathname === '/search') return;
+          window.gtag('consent', 'update', {
+            analytics_storage: 'granted',
+            ad_storage: 'granted',
+            ad_user_data: 'granted',
+            ad_personalization: 'granted'
+          });
           if (loaded) return;
           loaded = true;
           !function(f,b,e,v,n,t,s)
@@ -258,16 +286,32 @@
 
           // Enable only after the account's conflicting tags have been cleaned up.
           var legacyGtmEnabled = "__BRAJMART_LEGACY_GTM__" === true;
+          window.__brajmartLegacyGtmEnabled = legacyGtmEnabled;
           if (legacyGtmEnabled) {
             window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
             loadScript('https://www.googletagmanager.com/gtm.js?id=GTM-PBFHQWC4');
+          } else {
+            window.gtag('js', new Date());
+            var primaryGoogleTag = /^G-[A-Z0-9]+$/.test(BRAJMART_GA4_MEASUREMENT_ID)
+              ? BRAJMART_GA4_MEASUREMENT_ID
+              : 'AW-17517087439';
+            loadScript('https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(primaryGoogleTag));
+            if (/^G-[A-Z0-9]+$/.test(BRAJMART_GA4_MEASUREMENT_ID)) {
+              window.gtag('config', BRAJMART_GA4_MEASUREMENT_ID, { send_page_view: false });
+            }
+            window.gtag('config', 'AW-17517087439');
           }
-
-          loadScript('https://www.googletagmanager.com/gtag/js?id=AW-17517087439');
-          window.gtag('js', new Date());
-          window.gtag('config', 'AW-17517087439');
         };
         window.__brajmartLoadMarketing = loadMarketing;
+        window.__brajmartRevokeMarketing = function () {
+          window.gtag('consent', 'update', {
+            analytics_storage: 'denied',
+            ad_storage: 'denied',
+            ad_user_data: 'denied',
+            ad_personalization: 'denied'
+          });
+          if (typeof window.fbq === 'function') window.fbq('consent', 'revoke');
+        };
         var schedule = function () {
           var afterCriticalStartup = function () {
             window.setTimeout(function () {
@@ -291,12 +335,12 @@
     <link rel="icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/logo.png" />
     <link rel="ai-catalog" type="application/ai-catalog+json" href="/.well-known/ai-catalog.json" />
-    <title>Brajmart – Spiritual Books, Puja Items, Prasadam & Braj Yatra Online</title>
+    <title>BrajMart | Vrindavan Prasadam, Tulsi Mala &amp; Devotional Products</title>
     <meta
       name="description"
-      content="Shop authentic spiritual books, puja samagri, prasadam, deity idols, tulsi mala, gopi dresses & Braj Yatra services at Brajmart. Trusted online spiritual store."
+      content="Shop Vrindavan prasadam, Tulsi malas, puja items, spiritual books, deity shringar and other devotional products from BrajMart."
     />
-    <meta name="author" content="Brajmart" />
+    <meta name="author" content="BrajMart" />
     <link rel="canonical" href="https://www.brajmart.com/" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -309,31 +353,22 @@
     <noscript><link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600&family=Lora:ital,wght@1,400&display=swap" rel="stylesheet" /></noscript>
 
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Brajmart" />
+    <meta property="og:site_name" content="BrajMart" />
     <meta property="og:url" content="https://www.brajmart.com/" />
     <meta property="og:image" content="https://www.brajmart.com/logo.png" />
-    <meta property="og:title" content="Brajmart – Spiritual Books, Puja Items, Prasadam & Braj Yatra Online" />
+    <meta property="og:title" content="BrajMart | Vrindavan Prasadam, Tulsi Mala &amp; Devotional Products" />
     <meta
       property="og:description"
-      content="Shop authentic devotional products, prasadam, spiritual books, pooja items and more from the sacred land of Vrindavan."
+      content="Shop Vrindavan prasadam, Tulsi malas, puja items, spiritual books, deity shringar and other devotional products from BrajMart."
     />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Brajmart - Authentic Vrindavan Products" />
+    <meta name="twitter:title" content="BrajMart | Vrindavan Prasadam, Tulsi Mala &amp; Devotional Products" />
     <meta
       name="twitter:description"
-      content="Shop authentic devotional products, prasadam, spiritual books, pooja items and more from the sacred land of Vrindavan."
+      content="Shop Vrindavan prasadam, Tulsi malas, puja items, spiritual books, deity shringar and other devotional products from BrajMart."
     />
     <meta name="twitter:image" content="https://www.brajmart.com/logo.png" />
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "Organization",
-        "name": "Brajmart",
-        "url": "https://www.brajmart.com",
-        "logo": "https://www.brajmart.com/logo.png"
-      }
-    </script>
   </head>
 
   <body>

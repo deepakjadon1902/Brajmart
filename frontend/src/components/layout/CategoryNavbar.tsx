@@ -143,8 +143,8 @@ const CategoryNavbar = () => {
                   to={`/category/${categoryToSlug(cat.name)}`}
                   className={`inline-flex min-w-max items-center gap-1.5 rounded-full border border-amber-100 bg-white text-center text-[12px] font-semibold leading-tight text-foreground shadow-[0_1px_4px_rgba(88,58,36,0.06)] transition-all duration-300 hover:bg-brand-soft hover:text-saffron md:h-11 md:w-auto md:justify-start md:gap-2 md:border-0 md:bg-transparent md:px-3.5 md:text-[15px] md:shadow-none ${
                     isMobileCompact
-                      ? 'h-8 w-auto justify-center px-2.5'
-                      : 'h-10 w-full justify-start px-2.5'
+                      ? 'min-h-11 w-auto justify-center px-2.5'
+                      : 'min-h-11 w-full justify-start px-2.5'
                   }`}
                   onClick={closeMenus}
                 >
@@ -160,7 +160,7 @@ const CategoryNavbar = () => {
               <button
                 type="button"
                 className={`inline-flex items-center justify-center rounded-full border border-amber-100 bg-white px-2.5 text-center text-[12px] font-semibold leading-tight text-foreground shadow-[0_1px_4px_rgba(88,58,36,0.06)] transition-all duration-300 hover:bg-brand-soft hover:text-saffron md:h-11 md:w-auto md:border-0 md:bg-transparent md:px-3.5 md:text-[15px] md:shadow-none ${
-                  isMobileCompact ? 'h-8 w-auto whitespace-nowrap' : 'min-h-10 w-full'
+                  isMobileCompact ? 'min-h-11 w-auto whitespace-nowrap' : 'min-h-11 w-full'
                 }`}
                 onClick={() => {
                   setBrajYatraOpen((open) => !open);

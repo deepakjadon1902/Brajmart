@@ -49,7 +49,7 @@ const Navbar = () => {
     e.preventDefault();
     const term = searchQuery.trim();
     if (!term) return;
-    trackMetaPixelEvent('Search', { search_string: term, content_type: 'product' });
+    trackMetaPixelEvent('Search', { content_type: 'product' });
     try {
       sessionStorage.setItem('brajmart-last-search-track', JSON.stringify({ term: term.toLowerCase(), at: Date.now() }));
     } catch {
@@ -68,7 +68,7 @@ const Navbar = () => {
     <>
     <header className={`sticky top-0 z-[80] transition-all duration-300 ${scrolled ? 'glass shadow-md border-b border-gold/20' : 'bg-card border-b border-border'}`}>
       <div className="container mx-auto flex items-center gap-4 h-16 md:h-[68px] px-3 md:px-4">
-        <button className="md:hidden text-foreground" onClick={() => setMobileOpen(!mobileOpen)} aria-label="Menu">
+        <button className="md:hidden min-h-11 min-w-11 inline-flex items-center justify-center text-foreground" onClick={() => setMobileOpen(!mobileOpen)} aria-label={mobileOpen ? 'Close menu' : 'Open menu'} aria-expanded={mobileOpen}>
           {mobileOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
 
@@ -111,7 +111,7 @@ const Navbar = () => {
                         type="button"
                         onMouseDown={(event) => {
                           event.preventDefault();
-                          trackMetaPixelEvent('Search', { search_string: term, content_type: 'product' });
+                          trackMetaPixelEvent('Search', { content_type: 'product' });
                           try {
                             sessionStorage.setItem('brajmart-last-search-track', JSON.stringify({ term: term.toLowerCase(), at: Date.now() }));
                           } catch {
@@ -172,7 +172,7 @@ const Navbar = () => {
                       event.preventDefault();
                       const term = searchQuery.trim();
                       if (!term) return;
-                      trackMetaPixelEvent('Search', { search_string: term, content_type: 'product' });
+                      trackMetaPixelEvent('Search', { content_type: 'product' });
                       try {
                         sessionStorage.setItem('brajmart-last-search-track', JSON.stringify({ term: term.toLowerCase(), at: Date.now() }));
                       } catch {
@@ -275,10 +275,10 @@ const Navbar = () => {
       </div>
 
       {/* Mobile search */}
-      <form onSubmit={handleSearch} className="md:hidden px-4 pb-3">
+      <form role="search" aria-label="Search products" onSubmit={handleSearch} className="md:hidden px-4 pb-3">
         <div className="flex w-full rounded-full border border-gold/30 overflow-hidden bg-card">
-          <input type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search products..." className="flex-1 px-4 py-2 text-sm bg-transparent outline-none" />
-          <button type="submit" className="px-3 bg-saffron text-primary-foreground" aria-label="Search"><Search size={16} /></button>
+          <input type="search" aria-label="Search products" enterKeyHint="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search products..." className="min-h-11 flex-1 px-4 py-2 text-sm bg-transparent outline-none" />
+          <button type="submit" className="min-h-11 min-w-11 px-3 bg-saffron text-primary-foreground" aria-label="Search"><Search size={16} /></button>
         </div>
       </form>
 

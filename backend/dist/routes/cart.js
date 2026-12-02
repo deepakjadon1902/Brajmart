@@ -5,6 +5,11 @@ const auth_1 = require("../middleware/auth");
 const db_1 = require("../lib/db");
 const dbHelpers_1 = require("../lib/dbHelpers");
 const orderPricing_1 = require("../lib/orderPricing");
+const productSelection_1 = require("../lib/productSelection");
+const savedProductReminders_1 = require("../lib/savedProductReminders");
+const refreshReminder = (userId) => (0, savedProductReminders_1.scheduleAccountSavedProductsReminder)(userId).catch(() => {
+    console.error('Could not update saved-product reminder after cart change');
+});
 const router = (0, express_1.Router)();
 const mapCartRow = (row) => ({
     _id: String(row.id),
@@ -37,6 +42,7 @@ router.put('/', auth_1.auth, async (req, res) => {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
         await (0, db_1.dbExecute)('INSERT INTO carts (user_id, items) VALUES (?, ?) ON DUPLICATE KEY UPDATE items = VALUES(items), updated_at = NOW()', [userId, JSON.stringify(items)]);
+        await refreshReminder(String(userId));
         const rows = await (0, db_1.dbQuery)('SELECT * FROM carts WHERE user_id = ? LIMIT 1', [userId]);
         res.json(rows[0] ? mapCartRow(rows[0]) : { userId, items: [] });
     }
@@ -52,6 +58,7 @@ router.delete('/', auth_1.auth, async (req, res) => {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
         await (0, db_1.dbExecute)('UPDATE carts SET items = ?, updated_at = NOW() WHERE user_id = ?', [JSON.stringify([]), userId]);
+        await refreshReminder(String(userId));
         const rows = await (0, db_1.dbQuery)('SELECT * FROM carts WHERE user_id = ? LIMIT 1', [userId]);
         res.json(rows[0] ? mapCartRow(rows[0]) : { userId, items: [] });
     }
@@ -103,6 +110,7 @@ router.post('/validate', async (req, res) => {
         const changes = [];
         const unavailableItems = [];
         const validatedItems = [];
+        const allocatedByProduct = new Map();
         let subtotal = 0;
         let discount = 0;
         for (const item of requested) {
@@ -113,7 +121,17 @@ router.post('/validate', async (req, res) => {
                 changes.push({ productId: item.productId, type: 'unavailable', message: 'A product in your cart is no longer available.' });
                 continue;
             }
-            const currentPrice = Number(product.price || 0);
+            const selected = (0, productSelection_1.resolveProductSelection)(product, {
+                selectedSize: item.raw?.selectedSize ?? snapshot.selectedSize,
+                selectedPieces: item.raw?.selectedPieces ?? snapshot.selectedPieces,
+                selectedAttributes: item.raw?.selectedAttributes ?? item.raw?.selections ?? snapshot.selectedAttributes ?? snapshot.selections,
+            });
+            if (!selected.ok) {
+                unavailableItems.push({ productId: item.productId, name: product.name, reason: 'invalid_selection', message: selected.message });
+                changes.push({ productId: item.productId, type: 'unavailable', message: selected.message });
+                continue;
+            }
+            const currentPrice = selected.price;
             const originalPrice = product.original_price === null || product.original_price === undefined ? null : Number(product.original_price);
             const snapshotPrice = Number(snapshot.price || item.raw?.price || 0);
             const inStock = Boolean(Number(product.in_stock));
@@ -121,7 +139,8 @@ router.post('/validate', async (req, res) => {
                 ? null
                 : Math.max(0, Number(product.stock_quantity || 0) - Number(product.reserved_quantity || 0));
             const requestedQuantity = settings.maxOrderQuantity > 0 ? Math.min(item.quantity, settings.maxOrderQuantity) : item.quantity;
-            const availableQuantity = available === null ? requestedQuantity : Math.min(requestedQuantity, available);
+            const remaining = available === null ? null : Math.max(0, available - (allocatedByProduct.get(item.productId) || 0));
+            const availableQuantity = remaining === null ? requestedQuantity : Math.min(requestedQuantity, remaining);
             if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
                 unavailableItems.push({ productId: item.productId, name: product.name, reason: 'invalid_price', message: `${product.name} cannot be purchased right now.` });
                 changes.push({ productId: item.productId, type: 'unavailable', message: `${product.name} cannot be purchased right now.` });
@@ -132,7 +151,7 @@ router.post('/validate', async (req, res) => {
                 changes.push({ productId: item.productId, type: 'stock', message: `${product.name} is currently unavailable.` });
                 continue;
             }
-            if (snapshotPrice > 0 && snapshotPrice !== currentPrice) {
+            if (snapshotPrice > 0 && Math.round(snapshotPrice * 100) !== Math.round(currentPrice * 100)) {
                 changes.push({
                     productId: item.productId,
                     type: 'price',
@@ -160,6 +179,7 @@ router.post('/validate', async (req, res) => {
                 });
             }
             subtotal += currentPrice * availableQuantity;
+            allocatedByProduct.set(item.productId, (allocatedByProduct.get(item.productId) || 0) + availableQuantity);
             if (originalPrice && originalPrice > currentPrice)
                 discount += (originalPrice - currentPrice) * availableQuantity;
             validatedItems.push({
@@ -177,9 +197,9 @@ router.post('/validate', async (req, res) => {
                 inStock,
                 codEnabled: product.cod_enabled === null || product.cod_enabled === undefined ? null : Boolean(Number(product.cod_enabled)),
                 categoryCodEnabled: Boolean(Number(product.category_cod_enabled || 0)),
-                selectedSize: snapshot.selectedSize || item.raw.selectedSize,
-                selectedPieces: snapshot.selectedPieces || item.raw.selectedPieces,
-                selectedAttributes: snapshot.selectedAttributes || item.raw.selectedAttributes,
+                selectedSize: selected.selectedSize,
+                selectedPieces: selected.selectedPieces,
+                selectedAttributes: selected.selectedAttributes,
             });
         }
         const totals = subtotal > 0 ? (0, orderPricing_1.computeTotals)(subtotal, settings) : { itemsSubtotal: 0, packaging: 0, shipping: 0, total: 0 };

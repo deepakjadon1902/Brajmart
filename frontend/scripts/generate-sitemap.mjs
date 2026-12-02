@@ -49,7 +49,7 @@ const urlset = (entries) => {
   }).map((entry) => [
     '  <url>',
     `    <loc>${escapeXml(`${SITE_URL}${entry.path === '/' ? '/' : entry.path}`)}</loc>`,
-    `    <lastmod>${escapeXml(validDate(entry.lastmod))}</lastmod>`,
+    entry.lastmod ? `    <lastmod>${escapeXml(validDate(entry.lastmod))}</lastmod>` : '',
     entry.changefreq ? `    <changefreq>${entry.changefreq}</changefreq>` : '',
     entry.priority ? `    <priority>${entry.priority}</priority>` : '',
     '  </url>',
@@ -62,7 +62,7 @@ const pages = [
   '/customer-service', '/shipping-delivery', '/return-policy', '/privacy-policy',
   '/payment-method', '/terms',
   ...['vrindavan', 'mathura', 'govardhan', 'nandgaon', 'barsana', 'gokul'].map((slug) => `/braj-darshan/${slug}`),
-].map((pagePath) => ({ path: pagePath, lastmod: data.generatedAt, changefreq: pagePath === '/' ? 'daily' : 'monthly', priority: pagePath === '/' ? '1.0' : '0.6' }));
+].map((pagePath) => ({ path: pagePath, changefreq: pagePath === '/' ? 'daily' : 'monthly', priority: pagePath === '/' ? '1.0' : '0.6' }));
 
 const products = (data.live ? data.products.map((product) => ({
   path: `/product/${slugify(product.slug || product.name)}`,

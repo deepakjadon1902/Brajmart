@@ -15,14 +15,16 @@ import { toast } from 'sonner';
 import ProductCarousel from '@/components/product/ProductCarousel';
 import ProductReviews from '@/components/reviews/ProductReviews';
 import SectionHeader from '@/components/ui/SectionHeader';
+import CatalogLoadError from '@/components/ui/CatalogLoadError';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
 import SEO from '@/components/seo/SEO';
-import { SITE_URL, breadcrumbSchema } from '@/lib/seo';
+import { SITE_NAME, SITE_URL, breadcrumbSchema } from '@/lib/seo';
 import { categoryToSlug } from '@/store/productStore';
 import { getInitialData } from '@/lib/initialData';
 import { productToMetaPixelParams, trackMetaPixelEvent } from '@/lib/metaPixel';
+import { productToGoogleCommerceItem } from '@/lib/googleCommerce';
 import { fetchProductRecommendations, RecommendationSection } from '@/lib/api';
 import {
   getAvailableQuantity,
@@ -43,7 +45,7 @@ const absoluteUrl = (value: string) => {
 
 const toSchemaPrice = (value: number) => {
   const amount = Number(value);
-  if (!Number.isFinite(amount) || amount <= 0) return '0.00';
+  if (!Number.isFinite(amount) || amount <= 0) return null;
   return amount.toFixed(2);
 };
 
@@ -54,8 +56,74 @@ const positiveNumber = (value: unknown, fallback: number) => {
 
 const cleanText = (value?: string) =>
   String(value || '')
+    .replaceAll(String.fromCharCode(0), '')
     .replace(/\s+/g, ' ')
     .trim();
+
+const getDuplicateProductPeers = (
+  product: Product,
+  catalog: Product[],
+  field: 'description' | 'metaDescription',
+) => {
+  const value = cleanText(product[field]);
+  if (!value) return [];
+  return catalog.filter((candidate) =>
+    candidate.id !== product.id && cleanText(candidate[field]) === value
+  );
+};
+
+const getDistinctiveProductNameSuffix = (product: Product, peers: Product[]) => {
+  const names = [product, ...peers].map((item) => cleanText(item.name));
+  if (names.length < 2) return '';
+
+  const shortestNameLength = Math.min(...names.map((name) => name.length));
+  let sharedPrefixLength = 0;
+  while (
+    sharedPrefixLength < shortestNameLength &&
+    names.every((name) => name[sharedPrefixLength] === names[0][sharedPrefixLength])
+  ) {
+    sharedPrefixLength += 1;
+  }
+
+  const suffixes = names.map((name) => name.slice(sharedPrefixLength).replace(/^[\s–—:|/-]+/, '').trim());
+  const numberWords: Record<string, string> = {
+    zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5',
+    six: '6', seven: '7', eight: '8', nine: '9', ten: '10',
+  };
+  const normalizeVariant = (value: string) => value.toLowerCase()
+    .replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten)\b/g, (word) => numberWords[word])
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const normalizedSuffixes = suffixes.map(normalizeVariant);
+  if (
+    suffixes.every(Boolean) &&
+    new Set(normalizedSuffixes).size === suffixes.length
+  ) return suffixes[0];
+  return '';
+};
+
+const describeVerifiedVariant = (label: string) => {
+  if (!label) return '';
+  const isPackSize = /^\d+(?:[.,]\d+)?\s*(?:kg|kgs|g|gm|gms|gram|grams|ml|l|lt|ltr|litre|litres|liter|liters)$/i.test(label);
+  return isPackSize ? `Pack size listed: ${label}.` : `Variant listed: ${label}.`;
+};
+
+const getProductTitleText = (product: Product) => {
+  const savedTitle = cleanText(product.metaTitle || '');
+  if (!savedTitle) return cleanText(product.name);
+  if (!/(?:\.{3}|…)$/.test(savedTitle)) return savedTitle;
+
+  const savedPrefix = savedTitle.replace(/(?:\.{3}|…)+$/, '').trim();
+  const fullName = cleanText(product.name);
+  if (!savedPrefix || !fullName.startsWith(savedPrefix)) return fullName;
+
+  const nextCharacter = fullName.slice(savedPrefix.length, savedPrefix.length + 1);
+  const completeWordBoundary = !nextCharacter || /[\s\p{P}]/u.test(nextCharacter);
+  const completePrefix = completeWordBoundary
+    ? savedPrefix
+    : savedPrefix.slice(0, savedPrefix.lastIndexOf(' '));
+  return completePrefix.replace(/[\s|–—:,&/-]+$/, '').trim() || fullName;
+};
 
 const truncateMeta = (value: string, maxLength: number) => {
   const clean = cleanText(value);
@@ -90,6 +158,16 @@ const ProductDetailPage = () => {
   const { getProductBySlug, products, loading, lastFetchedAt, error, loadFromApi } = useProductStore();
   const settings = useSettingsStore((s) => s.settings);
   const product = getProductBySlug(slug || '');
+  const catalogProducts = useMemo(() => {
+    const candidates = [...products, ...(getInitialData()?.products || [])];
+    const seen = new Set<string>();
+    return candidates.filter((candidate) => {
+      const key = String(candidate.id || candidate.slug || '');
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [products]);
   const [quantity, setQuantity] = useState(1);
   const baseGalleryImages = product?.images && product.images.length
     ? product.images
@@ -98,6 +176,7 @@ const ProductDetailPage = () => {
   const [zoomOpen, setZoomOpen] = useState(false);
   const thumbsColRef = useRef<HTMLDivElement | null>(null);
   const thumbsRowRef = useRef<HTMLDivElement | null>(null);
+  const viewedProductIdRef = useRef('');
   const addToCart = useCartStore(s => s.addItem);
   const openCartDrawer = useCartStore(s => s.openDrawer);
   const { toggleItem, isInWishlist } = useWishlistStore();
@@ -110,8 +189,18 @@ const ProductDetailPage = () => {
 
   useEffect(() => {
     if (!product) return;
-    trackMetaPixelEvent('ViewContent', productToMetaPixelParams(product));
-  }, [product?.id]);
+    const trackView = () => {
+      if (viewedProductIdRef.current === product.id) return;
+      const eventId = trackMetaPixelEvent('ViewContent', productToMetaPixelParams(product), {
+        ecommerceItems: [productToGoogleCommerceItem(product)],
+        ecommerceValue: Number(product.price) || 0,
+      });
+      if (eventId) viewedProductIdRef.current = product.id;
+    };
+    trackView();
+    window.addEventListener('brajmart:consent-updated', trackView);
+    return () => window.removeEventListener('brajmart:consent-updated', trackView);
+  }, [product]);
 
   const pieceOptions = useMemo(() => {
     if (!product) return [];
@@ -182,7 +271,7 @@ const ProductDetailPage = () => {
   }, [product?.id, product?.sizePricing]);
 
   const [selectedPieces, setSelectedPieces] = useState<number>(1);
-  const [selectedSize, setSelectedSize] = useState<string>('');
+  const [selectedSize, setSelectedSize] = useState<string>(sizeOptions[0] || '');
   const customAttributes = useMemo(() => {
     const raw = Array.isArray(product?.attributes) ? product.attributes : [];
     return raw
@@ -198,7 +287,9 @@ const ProductDetailPage = () => {
       })
       .filter((a) => a.slug && a.terms.length > 0);
   }, [product?.id, product?.attributes]);
-  const [selectedAttributes, setSelectedAttributes] = useState<Record<string, string>>({});
+  const [selectedAttributes, setSelectedAttributes] = useState<Record<string, string>>(() =>
+    Object.fromEntries(customAttributes.map((attr) => [attr.slug, attr.terms[0] || ''])),
+  );
 
   const colorVariantImages = useMemo(() => {
     if (!product) return [];
@@ -500,6 +591,15 @@ const ProductDetailPage = () => {
     };
   }, [computedPrice, customAttributes, displayImages, product, selectedAttributes, selectedPieces, selectedSize, variantSuffix]);
 
+  const productDescription = useMemo(() => {
+    if (!product) return '';
+    const peers = getDuplicateProductPeers(product, catalogProducts, 'description');
+    const variantLabel = getDistinctiveProductNameSuffix(product, peers);
+    const variantDetail = describeVerifiedVariant(variantLabel);
+    const description = String(product.description || '').trim();
+    return description && variantDetail ? `${variantDetail}\n\n${description}` : description;
+  }, [catalogProducts, product]);
+
   const productSchema = useMemo(() => {
     if (!product) return null;
 
@@ -507,76 +607,45 @@ const ProductDetailPage = () => {
     const images = (displayImages.length ? displayImages : (product.images?.length ? product.images : [product.image]))
       .map(absoluteUrl)
       .filter(Boolean);
-    const schemaDescription = cleanText(product.description) || `${product.name} from ${settings.storeName || 'BrajMart'}`;
+    const schemaDescription = cleanText(productDescription);
     const price = toSchemaPrice(computedPrice || product.price);
-    const { shippingFee } = settings;
-    const freeShippingThreshold = positiveNumber(settings.freeShippingThreshold, 299);
-    const schemaShippingFee = freeShippingThreshold > 0 && computedPrice >= freeShippingThreshold ? 0 : shippingFee;
-    const minDeliveryDays = Math.max(1, positiveNumber(settings.deliveryEtaMinDays, 3));
-    const maxDeliveryDays = Math.max(minDeliveryDays, positiveNumber(settings.deliveryEtaMaxDays, 7));
-    const returnPolicyUrl = typeof window !== 'undefined'
-      ? new URL('/return-policy', window.location.origin).toString()
-      : '/return-policy';
+    const brandAttribute = (Array.isArray(product.attributes) ? product.attributes : []).find((attribute) =>
+      /^(?:brand|manufacturer brand)$/i.test(String(attribute.name || '').trim())
+      || /^(?:brand|manufacturer-brand)$/i.test(String(attribute.slug || '').trim()),
+    );
+    const brandName = String(brandAttribute?.terms?.[0] || '').trim();
+    const catalogSku = String(product.sku || '').trim();
+    const skuPeerCount = catalogSku
+      ? catalogProducts.filter((item) => String(item.sku || '').trim().toLowerCase() === catalogSku.toLowerCase()).length
+      : 0;
+    const skuIsUnique = Boolean(catalogSku)
+      && product.skuIsUnique !== false
+      && skuPeerCount <= 1;
 
     return {
       '@context': 'https://schema.org',
       '@type': 'Product',
       '@id': `${productUrl}#product`,
-      name: product.name,
-      description: schemaDescription,
+      name: cleanText(product.name),
+      ...(schemaDescription ? { description: schemaDescription } : {}),
       image: images,
-      sku: String(product.sku || product.id),
+      ...(skuIsUnique ? { sku: catalogSku } : {}),
+      ...(brandName ? { brand: { '@type': 'Brand', name: brandName } } : {}),
       category: product.category,
-      brand: {
-        '@type': 'Brand',
-        name: 'Brajmart',
-      },
-      offers: {
+      ...(price ? { offers: {
         '@type': 'Offer',
         url: productUrl,
         price,
         priceCurrency: 'INR',
         availability: purchasable ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
-        itemCondition: 'https://schema.org/NewCondition',
         seller: {
           '@type': 'Organization',
-          name: 'Brajmart',
+          '@id': `${SITE_URL}/#organization`,
+          name: SITE_NAME,
+          url: SITE_URL,
         },
-        shippingDetails: {
-          '@type': 'OfferShippingDetails',
-          shippingRate: {
-            '@type': 'MonetaryAmount',
-            value: toSchemaPrice(schemaShippingFee),
-            currency: 'INR',
-          },
-          shippingDestination: {
-            '@type': 'DefinedRegion',
-            addressCountry: 'IN',
-          },
-          deliveryTime: {
-            '@type': 'ShippingDeliveryTime',
-            handlingTime: {
-              '@type': 'QuantitativeValue',
-              minValue: 0,
-              maxValue: 1,
-              unitCode: 'd',
-            },
-            transitTime: {
-              '@type': 'QuantitativeValue',
-              minValue: minDeliveryDays,
-              maxValue: maxDeliveryDays,
-              unitCode: 'd',
-            },
-          },
-        },
-        hasMerchantReturnPolicy: {
-          '@type': 'MerchantReturnPolicy',
-          applicableCountry: 'IN',
-          returnPolicyCategory: 'https://schema.org/MerchantReturnUnspecified',
-          url: returnPolicyUrl,
-        },
-      },
-      ...(product.rating > 0 && product.reviewCount > 0
+      } } : {}),
+      ...(product.hasApprovedReviews === true && product.rating > 0 && product.reviewCount > 0
         ? {
             aggregateRating: {
               '@type': 'AggregateRating',
@@ -588,14 +657,11 @@ const ProductDetailPage = () => {
     };
   }, [
     computedPrice,
+    catalogProducts,
     displayImages,
     product,
+    productDescription,
     purchasable,
-    settings.deliveryEtaMaxDays,
-    settings.deliveryEtaMinDays,
-    settings.freeShippingThreshold,
-    settings.shippingFee,
-    settings.storeName,
     slug,
   ]);
 
@@ -624,30 +690,23 @@ const ProductDetailPage = () => {
   }, [displayImages, product]);
 
   const metaTitle = useMemo(() => {
-    if (!product) return settings.storeName || 'Brajmart';
-    return `${product.name} — Buy Online | Authentic Vrindavan | Brajmart`;
-  }, [product, settings.storeName]);
+    if (!product) return 'BrajMart';
+    const title = getProductTitleText(product);
+    const alreadyIncludesBrand = /\bbrajmart\b/i.test(title);
+    const brandSuffix = !alreadyIncludesBrand && title.length <= 59 ? ' | BrajMart' : '';
+    return truncateMeta(`${title}${brandSuffix}`, 120);
+  }, [product]);
 
   const metaDescription = useMemo(() => {
     if (!product) return '';
-    const shortDescription = cleanText(product.metaDescription || product.description || `${product.category || 'devotional product'} from Vrindavan.`);
-    const shippingDescription = settings.shippingFee === 0
-      ? 'Free standard shipping.'
-      : `Free shipping on orders of ${formatPrice(settings.freeShippingThreshold)} or more.`;
-    return truncateMeta(
-      `Buy authentic ${product.name} from Vrindavan. ${shortDescription}. ${shippingDescription} 100% genuine temple-sourced product. Order now at Brajmart.`,
-      180
-    );
-  }, [product, settings.freeShippingThreshold, settings.shippingFee]);
-
-  const truthfulMetaDescription = useMemo(() => {
-    if (!product) return '';
-    const shortDescription = cleanText(product.metaDescription || product.description || `${product.category || 'devotional product'} from Vrindavan.`);
-    return truncateMeta(
-      `Buy ${product.name} from BrajMart. ${shortDescription}. Delivery estimate ${deliveryMin}-${deliveryMax} days. Secure checkout available.`,
-      180
-    );
-  }, [deliveryMax, deliveryMin, product]);
+    const peers = getDuplicateProductPeers(product, catalogProducts, 'metaDescription');
+    const descriptionPeers = peers.length ? peers : getDuplicateProductPeers(product, catalogProducts, 'description');
+    const variantDetail = describeVerifiedVariant(getDistinctiveProductNameSuffix(product, descriptionPeers));
+    const distinctIdentity = descriptionPeers.length && !variantDetail ? `Product listed as ${product.name}.` : '';
+    const sourceDescription = cleanText(product.metaDescription || productDescription || product.description);
+    const fullDescription = [sourceDescription, variantDetail || distinctIdentity].filter(Boolean).join(' ');
+    return truncateMeta(fullDescription || `View ${product.name} in the ${product.category || 'BrajMart'} collection.`, 220);
+  }, [catalogProducts, product, productDescription]);
 
   const handleAddToCart = () => {
     if (!variantProduct) return;
@@ -704,15 +763,29 @@ const ProductDetailPage = () => {
     return (
       <div className="min-h-screen bg-background">
         <SEO
-          title="Product Not Found | Brajmart"
-          description="This Brajmart product is no longer available."
+          title={error ? 'Product temporarily unavailable | Brajmart' : 'Product Not Found | Brajmart'}
+          description={error ? 'BrajMart could not load this product right now.' : 'This Brajmart product is no longer available.'}
           path={slug ? `/product/${slug}` : '/products'}
           robots="noindex,follow"
         />
         <AnnouncementBar /><Navbar />
         <div className="container mx-auto px-4 py-20 text-center">
-          <h1 className="font-cinzel text-2xl font-bold mb-4">Product Not Found</h1>
-          <Link to="/" className="text-saffron hover:underline">Back to Home</Link>
+          {error ? (
+            <>
+              <h1 className="font-cinzel text-2xl font-bold mb-4">We couldn’t load this product</h1>
+              <CatalogLoadError
+                title="Product details are temporarily unavailable"
+                message="Please try again. If the problem continues, browse the catalog and come back later."
+                onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }}
+              />
+              <Link to="/products" className="mt-4 inline-block text-saffron hover:underline">Browse all products</Link>
+            </>
+          ) : (
+            <>
+              <h1 className="font-cinzel text-2xl font-bold mb-4">Product Not Found</h1>
+              <Link to="/products" className="text-saffron hover:underline">Browse all products</Link>
+            </>
+          )}
         </div>
         <Footer />
       </div>
@@ -767,8 +840,8 @@ const ProductDetailPage = () => {
   const productDetailsPanel = (
     <div className="space-y-3 rounded-lg border border-border bg-card p-4">
       <h2 className="font-playfair text-xl font-bold text-foreground">Product Details</h2>
-      {product.description && product.description.trim() ? (
-        <div className="line-clamp-4 space-y-2">{renderDescription(product.description)}</div>
+      {productDescription && productDescription.trim() ? (
+        <div className="line-clamp-4 space-y-2">{renderDescription(productDescription)}</div>
       ) : (
         <p className="text-sm text-muted-foreground/70 italic">No detailed description has been added yet.</p>
       )}
@@ -790,7 +863,7 @@ const ProductDetailPage = () => {
           { title: 'Specifications', body: productHighlights.length ? productHighlights.join(' / ') : 'Specifications are based on the selected product and variants.' },
           { title: 'Shipping', body: `Estimated delivery is ${deliveryMin}-${deliveryMax} working days after dispatch.` },
           { title: 'Returns', body: 'Return and replacement eligibility is confirmed during checkout and follows the current BrajMart return policy.' },
-          { title: 'Authenticity', body: 'BrajMart curates devotional products from the BrajMart catalog. Product-specific sourcing notes appear here when added by the team.' },
+          { title: 'Product information', body: 'Review the description, photos, price, stock and available options shown on this product page. Contact support if you need a detail that is not listed.' },
         ].map((item) => (
           <details key={item.title} className="group py-3">
             <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-bold text-foreground">
@@ -808,20 +881,20 @@ const ProductDetailPage = () => {
     <div className="min-h-screen overflow-x-hidden bg-background pb-24 md:pb-0">
       <Helmet>
         <title>{metaTitle}</title>
-        <meta name="description" content={truthfulMetaDescription || metaDescription} />
+        <meta name="description" content={metaDescription} />
         <meta name="robots" content="index,follow" />
         <link rel="canonical" href={productUrl} />
         <meta property="og:type" content="product" />
-        <meta property="og:site_name" content={settings.storeName || 'Brajmart'} />
+        <meta property="og:site_name" content="BrajMart" />
         <meta property="og:title" content={metaTitle} />
-        <meta property="og:description" content={truthfulMetaDescription || metaDescription} />
+        <meta property="og:description" content={metaDescription} />
         <meta property="og:url" content={productUrl} />
         {primaryImage ? <meta property="og:image" content={primaryImage} /> : null}
         <meta property="product:price:amount" content={toSchemaPrice(computedPrice)} />
         <meta property="product:price:currency" content="INR" />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={metaTitle} />
-        <meta name="twitter:description" content={truthfulMetaDescription || metaDescription} />
+        <meta name="twitter:description" content={metaDescription} />
         {primaryImage ? <meta name="twitter:image" content={primaryImage} /> : null}
         {productSchema ? (
           <script type="application/ld+json">
@@ -864,7 +937,15 @@ const ProductDetailPage = () => {
                         className={`shrink-0 rounded-xl border ${activeImage === img ? 'border-saffron' : 'border-border'} overflow-hidden bg-pearl w-16 h-16`}
                         aria-label={`View image ${idx + 1}`}
                       >
-                        <img src={toSquareImageUrl(img)} alt={`${product.name} ${idx + 1}`} className="w-full h-full object-cover" />
+                        <img
+                          src={toSquareImageUrl(img)}
+                          alt={`${product.name} ${idx + 1}`}
+                          loading="lazy"
+                          decoding="async"
+                          width={160}
+                          height={160}
+                          className="w-full h-full object-cover"
+                        />
                       </button>
                     ))}
                   </div>
@@ -884,7 +965,15 @@ const ProductDetailPage = () => {
                         className={`rounded-xl border ${activeImage === img ? 'border-saffron' : 'border-border'} overflow-hidden bg-pearl aspect-square w-full`}
                         aria-label={`View image ${idx + 1}`}
                       >
-                        <img src={toSquareImageUrl(img)} alt={`${product.name} ${idx + 1}`} className="w-full h-full object-cover" />
+                        <img
+                          src={toSquareImageUrl(img)}
+                          alt={`${product.name} ${idx + 1}`}
+                          loading="lazy"
+                          decoding="async"
+                          width={160}
+                          height={160}
+                          className="w-full h-full object-cover"
+                        />
                       </button>
                     ))}
                   </div>
@@ -898,9 +987,12 @@ const ProductDetailPage = () => {
               >
               <img
                 src={toSquareImageUrl(activeImage || product.image)}
-                alt={product.name}
+                alt={cleanText(product.name)}
                 loading="eager"
                 decoding="async"
+                {...({ fetchpriority: 'high' } as Record<string, string>)}
+                width={640}
+                height={640}
                 className="w-full h-full object-cover"
               />
               {product.badge && (
@@ -922,7 +1014,7 @@ const ProductDetailPage = () => {
           <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }} className="min-w-0 space-y-4 sm:space-y-5">
             <div>
               <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{product.category}</span>
-              <h1 className="mt-1 font-playfair text-[1.55rem] font-bold leading-tight text-foreground md:text-3xl">{product.name}</h1>
+              <h1 className="mt-1 font-playfair text-[1.55rem] font-bold leading-tight text-foreground md:text-3xl">{cleanText(product.name)}</h1>
               <p className="mt-1 text-xs text-muted-foreground">SKU: {product.sku || product.id}</p>
             </div>
 
@@ -976,8 +1068,8 @@ const ProductDetailPage = () => {
               <div className="flex items-start gap-3">
                 <Shield size={18} className="mt-0.5 text-maroon" aria-hidden="true" />
                 <div>
-                  <p className="text-sm font-bold text-foreground">Secure checkout</p>
-                  <p className="mt-0.5 text-xs leading-5 text-muted-foreground">Payment options are confirmed at checkout</p>
+                  <p className="text-sm font-bold text-foreground">Payment options</p>
+                  <p className="mt-0.5 text-xs leading-5 text-muted-foreground">Available methods are shown at checkout</p>
                 </div>
               </div>
               {codEligible && (
@@ -1054,7 +1146,7 @@ const ProductDetailPage = () => {
                 {[
                   { icon: Truck, label: 'Delivery', sub: `${deliveryMin}-${deliveryMax} working days after dispatch`, href: '/shipping-delivery' },
                   ...(codEligible ? [{ icon: CheckCircle2, label: 'COD', sub: 'Cash accepted on delivery', href: '' }] : []),
-                  { icon: PackageCheck, label: 'Order check', sub: 'Items are checked before dispatch', href: '' },
+                  { icon: PackageCheck, label: 'Payment', sub: 'Options shown at checkout', href: '/payment-method' },
                   { icon: RotateCcw, label: 'Returns', sub: 'Review return policy', href: '/return-policy' },
                 ].map((badge) => (
                     <div key={badge.label} className="min-w-0 rounded-lg bg-brand-soft p-2 text-center">
@@ -1269,7 +1361,7 @@ const ProductDetailPage = () => {
             <div className="rounded-2xl overflow-hidden border border-border bg-black">
               <img
                 src={activeImage || product.image}
-                alt={product.name}
+                alt={cleanText(product.name)}
                 loading="eager"
                 decoding="async"
                 {...({ fetchpriority: 'high' } as Record<string, string>)}

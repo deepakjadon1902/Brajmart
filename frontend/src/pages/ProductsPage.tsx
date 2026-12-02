@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { SlidersHorizontal, X } from 'lucide-react';
-import { useProductStore } from '@/store/productStore';
+import { useProductStore, categoryToSlug } from '@/store/productStore';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
 import ProductCard from '@/components/product/ProductCard';
 import ProductGridSkeleton from '@/components/product/ProductGridSkeleton';
 import CommerceEmptyState from '@/components/ui/CommerceEmptyState';
+import CatalogLoadError from '@/components/ui/CatalogLoadError';
 import SEO from '@/components/seo/SEO';
 import { breadcrumbSchema } from '@/lib/seo';
 import { fetchCollectionProducts, type PublicCollection } from '@/lib/api';
 import type { Product } from '@/types/product';
 import { compareProductsByQuality, hasReviewRating, isProductPurchasable } from '@/utils/productPresentation';
+import { useTrackGoogleItemList } from '@/lib/googleCommerce';
 
 const tagLabels: Record<string, string> = {
   latest: 'Latest Products',
@@ -125,6 +127,7 @@ const ProductsPage = () => {
   const minRating = Number(params.get('rating') || 0);
   const purposeCollection = purposeCollections[purpose];
   const { products, categories, lastFetchedAt, loading, error, loadFromApi } = useProductStore();
+  const selectedCategory = categories.find((item) => normalize(item.name) === normalize(category));
 
   useEffect(() => {
     if (products.length > 0 || loading || lastFetchedAt > 0) return;
@@ -189,18 +192,19 @@ const ProductsPage = () => {
     else sorted.sort(compareProductsByQuality);
     return sorted;
   }, [availability, baseProducts, maxPrice, minPrice, minRating, sort]);
+  const productListRef = useTrackGoogleItemList(filtered, 'products', 'Product listings');
 
   const title = managedCollection?.name
     || purposeCollection?.title
     || (tag ? (tagLabels[tag] || `Products: ${tag}`) : category ? `Category: ${category}` : 'All Products');
   const description = managedCollection?.description
     || (tag
-      ? `Shop ${title.toLowerCase()} from BrajMart, including puja items, devotional accessories, prasadam and spiritual essentials from Vrindavan.`
+      ? `Browse ${title.toLowerCase()} from BrajMart’s catalog. Check individual product pages for listed details, options, price and availability.`
       : purposeCollection
-      ? `${purposeCollection.description} Carefully selected spiritual products from BrajMart.`
+      ? `${purposeCollection.description} Review each product page for its listed details, options and availability.`
       : category
-      ? `Shop authentic ${category.toLowerCase()} online from BrajMart. Curated spiritual products from Vrindavan with reliable delivery across India.`
-      : 'Shop authentic puja items, spiritual books, prasadam, deity idols and devotional accessories from Vrindavan. Delivered across India by BrajMart.');
+      ? `Browse ${category.toLowerCase()} in BrajMart’s product catalog. Review individual listings for current details, price and availability.`
+      : 'Browse puja items, spiritual books, prasadam, deity idols and devotional accessories in BrajMart’s catalog. Review each listing for product details and availability.');
   const pageTitle = purposeCollection || managedCollection
     ? `${title} Online | BrajMart`
     : category
@@ -208,14 +212,19 @@ const ProductsPage = () => {
     : tag
     ? `${title} | BrajMart`
     : 'Shop Puja Items, Spiritual Books & Prasadam Online | BrajMart';
-  const indexableParams = new URLSearchParams();
-  if (purposeCollection || managedCollection) indexableParams.set('purpose', purpose);
-  if (tag) indexableParams.set('tag', tag);
-  if (category) indexableParams.set('category', category);
-  const path = `${location.pathname}${indexableParams.toString() ? `?${indexableParams.toString()}` : ''}`;
-  const hasFacetFilters = Boolean(minPrice || maxPrice || minRating || availability || sort !== 'featured');
+  const stableCollectionCount = Number(Boolean(purposeCollection || managedCollection)) + Number(Boolean(tag)) + Number(Boolean(category));
+  const hasCollectionCombination = stableCollectionCount > 1;
+  const canonicalBasePath = location.pathname === '/shop' ? '/products' : location.pathname;
+  const path = purposeCollection || managedCollection
+    ? `${canonicalBasePath}?purpose=${encodeURIComponent(purpose)}`
+    : category && selectedCategory
+    ? `/category/${categoryToSlug(selectedCategory.name)}`
+    : tag
+    ? `${canonicalBasePath}?tag=${encodeURIComponent(tag)}`
+    : canonicalBasePath;
+  const hasFacetFilters = Boolean(minPrice || maxPrice || minRating || availability || sort !== 'featured' || hasCollectionCombination);
   const hasAttemptedCatalogLoad = lastFetchedAt > 0 || Boolean(error);
-  const collectionIsMissing = !loading && hasAttemptedCatalogLoad && filtered.length === 0 && Boolean(tag || category || purposeCollection || managedCollection);
+  const collectionIsMissing = !loading && hasAttemptedCatalogLoad && filtered.length === 0 && Boolean(tag || category || purpose || purposeCollection || managedCollection);
   const isPageLoading = loading || collectionLoading;
 
   const updateParam = (key: string, value: string) => {
@@ -328,7 +337,7 @@ const ProductsPage = () => {
               <SlidersHorizontal size={16} />
               Filter
             </button>
-            <select value={sort} onChange={(e) => updateParam('sort', e.target.value)} className="min-h-11 rounded-lg border border-border bg-card px-3 py-2 text-sm">
+            <select aria-label="Sort products" value={sort} onChange={(e) => updateParam('sort', e.target.value)} className="min-h-11 rounded-lg border border-border bg-card px-3 py-2 text-sm">
               <option value="featured">Featured</option>
               <option value="popular">Recommended</option>
               <option value="newest">Newest</option>
@@ -362,8 +371,10 @@ const ProductsPage = () => {
             <div className="mb-4 text-sm text-muted-foreground">{filtered.length} products</div>
             {isPageLoading ? (
               <ProductGridSkeleton count={10} />
+            ) : error && products.length === 0 && filtered.length === 0 ? (
+              <CatalogLoadError onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }} />
             ) : filtered.length > 0 ? (
-              <div className="product-grid grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,218px)] sm:justify-center sm:gap-3 md:grid-cols-[repeat(auto-fill,236px)] md:gap-4 lg:grid-cols-[repeat(auto-fill,250px)]">
+              <div ref={productListRef} className="product-grid grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,218px)] sm:justify-center sm:gap-3 md:grid-cols-[repeat(auto-fill,236px)] md:gap-4 lg:grid-cols-[repeat(auto-fill,250px)]">
                 {filtered.map((product, i) => (
                   <ProductCard key={product.id} product={product} index={i} variant="compact" />
                 ))}
@@ -380,7 +391,7 @@ const ProductsPage = () => {
           <div className="ml-auto flex h-full w-[min(88vw,360px)] flex-col bg-background shadow-xl">
             <div className="flex items-center justify-between border-b border-border p-4">
               <h2 className="font-bold text-foreground">Filter Products</h2>
-              <button type="button" onClick={() => setMobileFiltersOpen(false)} className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-muted" aria-label="Close filters">
+              <button type="button" onClick={() => setMobileFiltersOpen(false)} className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-muted" aria-label="Close filters">
                 <X size={18} />
               </button>
             </div>

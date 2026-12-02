@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.triggerRecentRazorpayReconciliation = exports.reconcileRecentRazorpayPayments = exports.reconcileRazorpayToken = void 0;
+exports.triggerRecentGatewayReconciliation = exports.reconcileRecentGatewayPayments = exports.reconcilePayUToken = exports.reconcileRazorpayToken = void 0;
 const express_1 = require("express");
 const db_1 = require("../lib/db");
 const auth_1 = require("../middleware/auth");
@@ -12,6 +12,9 @@ const orderPricing_1 = require("../lib/orderPricing");
 const purchaseTracking_1 = require("../lib/purchaseTracking");
 const razorpayVerification_1 = require("../lib/razorpayVerification");
 const razorpayEnvironment_1 = require("../lib/razorpayEnvironment");
+const payu_1 = require("../lib/payu");
+const paymentSettlement_1 = require("../lib/paymentSettlement");
+const cashfreeSettlement_1 = require("../lib/cashfreeSettlement");
 const router = (0, express_1.Router)();
 const mapPaymentRow = (row) => ({
     _id: String(row.id),
@@ -273,7 +276,8 @@ const applyRazorpayStatus = async (params) => {
                         ...details,
                     }).catch(() => { });
                 }
-                (0, email_1.sendPaymentReceipt)(customerEmail, { orderId: String(orderId), amount, paymentId: transactionId, eta: etaText, details }).catch(() => { });
+                (0, email_1.sendPaymentReceipt)(customerEmail, { orderId: String(orderId), amount, paymentId: transactionId, eta: etaText, details })
+                    .catch((err) => console.error('Payment invoice email failed', { orderId: String(orderId), message: err?.message || err }));
             }
             else {
                 (0, email_1.sendPaymentFailed)(customerEmail, { orderId: String(orderId), amount, paymentId: transactionId, eta: etaText, details }).catch(() => { });
@@ -336,7 +340,26 @@ const reconcileRazorpayToken = async (token) => {
     return current;
 };
 exports.reconcileRazorpayToken = reconcileRazorpayToken;
-const reconcileRecentRazorpayPayments = async (limit = 50) => {
+const reconcilePayUToken = async (token) => {
+    if (!token || !(0, db_1.isDbConnected)())
+        return null;
+    const rows = await (0, db_1.dbQuery)('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
+    const current = rows[0];
+    if (!current || String(current.status) === 'paid' || String(current.method || '').toLowerCase() !== 'payu')
+        return current || null;
+    const verified = await (0, payu_1.verifyPayUTransaction)(token, Number(current.amount));
+    if (!verified.captured)
+        return current;
+    return (0, paymentSettlement_1.updateOrderForPayment)({
+        token,
+        paymentId: verified.paymentId || String(current.payment_id || token),
+        status: 'paid',
+        note: 'Payment reconciled through PayU Verify Payment API',
+        provider: 'PayU',
+    });
+};
+exports.reconcilePayUToken = reconcilePayUToken;
+const reconcileRecentGatewayPayments = async (limit = 50) => {
     if (!(0, db_1.isDbConnected)())
         return 0;
     let reconciled = 0;
@@ -363,28 +386,46 @@ const reconcileRecentRazorpayPayments = async (limit = 50) => {
             // Keep admin pages responsive even if one gateway lookup fails.
         }
     }
+    for (const [method, reconcile] of [
+        ['PayU', exports.reconcilePayUToken],
+        ['Cashfree', async (token) => (await (0, cashfreeSettlement_1.reconcileCashfreeToken)(token)).row],
+    ]) {
+        const rows = await (0, db_1.dbQuery)(`SELECT token, status FROM payment_status
+        WHERE status IN ('pending', 'failed') AND method = ?
+        ORDER BY updated_at DESC LIMIT ${safeLimit}`, [method]);
+        for (const row of rows) {
+            try {
+                const after = await reconcile(String(row.token));
+                if (after && row.status !== after.status)
+                    reconciled += 1;
+            }
+            catch {
+                // Leave the stored status unchanged if the gateway is unreachable.
+            }
+        }
+    }
     return reconciled;
 };
-exports.reconcileRecentRazorpayPayments = reconcileRecentRazorpayPayments;
+exports.reconcileRecentGatewayPayments = reconcileRecentGatewayPayments;
 let backgroundReconcilePromise = null;
 let lastBackgroundReconcileAt = 0;
-const triggerRecentRazorpayReconciliation = (limit = 50) => {
+const triggerRecentGatewayReconciliation = (limit = 50) => {
     const now = Date.now();
     if (backgroundReconcilePromise || now - lastBackgroundReconcileAt < 15000)
         return;
     lastBackgroundReconcileAt = now;
-    backgroundReconcilePromise = (0, exports.reconcileRecentRazorpayPayments)(limit)
+    backgroundReconcilePromise = (0, exports.reconcileRecentGatewayPayments)(limit)
         .catch(() => 0)
         .finally(() => {
         backgroundReconcilePromise = null;
     });
 };
-exports.triggerRecentRazorpayReconciliation = triggerRecentRazorpayReconciliation;
+exports.triggerRecentGatewayReconciliation = triggerRecentGatewayReconciliation;
 router.get('/', auth_1.auth, auth_1.adminOnly, async (_req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        (0, exports.triggerRecentRazorpayReconciliation)(50);
+        (0, exports.triggerRecentGatewayReconciliation)(50);
         res.json(await getAdminPaymentRows());
     }
     catch (err) {
@@ -395,7 +436,7 @@ router.post('/reconcile', auth_1.auth, auth_1.adminOnly, async (_req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        const reconciled = await (0, exports.reconcileRecentRazorpayPayments)();
+        const reconciled = await (0, exports.reconcileRecentGatewayPayments)();
         return res.json({ ok: true, reconciled });
     }
     catch (err) {
@@ -418,9 +459,9 @@ router.post('/admin/confirm-pending/:orderId', auth_1.auth, auth_1.adminOnly, as
         }
         const statusRows = await (0, db_1.dbQuery)("SELECT * FROM payment_status WHERE order_id = ? ORDER BY updated_at DESC LIMIT 1", [orderId]);
         const statusRow = statusRows[0];
-        if (String(orderRow.payment_method || '').toLowerCase() === 'razorpay'
-            || String(statusRow?.method || '').toLowerCase() === 'razorpay') {
-            return res.status(400).json({ message: 'Razorpay orders can only be confirmed by verified gateway payment.' });
+        if (['razorpay', 'payu', 'cashfree'].includes(String(orderRow.payment_method || '').toLowerCase())
+            || ['razorpay', 'payu', 'cashfree'].includes(String(statusRow?.method || '').toLowerCase())) {
+            return res.status(400).json({ message: 'Gateway orders can only be confirmed by verified payment.' });
         }
         if (statusRow && String(statusRow.status || '') === 'paid') {
             return res.json({ ok: true, orderId, status: 'paid', alreadyConfirmed: true });
@@ -463,7 +504,7 @@ router.post('/admin/confirm-pending/:orderId', auth_1.auth, auth_1.adminOnly, as
                 paymentId: transactionId,
                 eta: etaText,
                 details: { ...orderData.details, paymentMethod: method },
-            }).catch(() => { });
+            }).catch((err) => console.error('Payment invoice email failed', { orderId: String(orderId), message: err?.message || err }));
         }
         (0, email_1.sendAdminPaymentNotice)({
             status: 'paid',
@@ -541,8 +582,29 @@ router.get('/status/:token', async (req, res) => {
         const rows = await (0, db_1.dbQuery)('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
         if (!rows[0])
             return res.status(404).json({ message: 'Payment not found' });
-        // Auto-reconcile Razorpay payments while the customer views the status page.
+        // Reconcile supported gateways while the customer views the payment status page.
         const current = rows[0];
+        if (current.status === 'pending' && current.method === 'Cashfree') {
+            try {
+                const { row, session } = await (0, cashfreeSettlement_1.reconcileCashfreeToken)(token);
+                return res.json({ ...await mapPaymentStatusForClient(row || current), canResume: Boolean(session) });
+            }
+            catch {
+                return res.json(await mapPaymentStatusForClient(current));
+            }
+        }
+        if ((String(current.status) === 'pending' || String(current.status) === 'failed') && String(current.method || '').toLowerCase() === 'payu') {
+            try {
+                const reconciled = await (0, exports.reconcilePayUToken)(token);
+                if (reconciled && String(reconciled.status) !== String(current.status)) {
+                    const reconciledRows = await (0, db_1.dbQuery)('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
+                    return res.json(await mapPaymentStatusForClient(reconciledRows[0] || current));
+                }
+            }
+            catch {
+                // Keep displaying the current status if PayU is temporarily unreachable.
+            }
+        }
         if ((String(current.status) === 'pending' || String(current.status) === 'failed') && String(current.method || '') === 'Razorpay') {
             try {
                 const reconciled = await (0, exports.reconcileRazorpayToken)(token);
@@ -571,8 +633,11 @@ router.put('/:id', auth_1.auth, auth_1.adminOnly, async (req, res) => {
         }
         const { min, max } = await (0, eta_1.getEtaConfig)();
         const etaText = (0, eta_1.getEtaText)(min, max);
-        await (0, db_1.dbExecute)('UPDATE payments SET status = ?, updated_at = NOW() WHERE id = ?', [req.body.status, req.params.id]);
+        await (0, db_1.dbExecute)("UPDATE payments SET status = ?, updated_at = NOW() WHERE id = ? AND LOWER(method) <> 'cashfree'", [req.body.status, req.params.id]);
         const rows = await (0, db_1.dbQuery)('SELECT * FROM payments WHERE id = ? LIMIT 1', [req.params.id]);
+        if (String(rows[0]?.method || '').toLowerCase() === 'cashfree') {
+            return res.status(400).json({ message: 'Cashfree payment status is updated by gateway verification.' });
+        }
         const payment = rows[0] ? mapPaymentRow(rows[0]) : null;
         if (payment) {
             await (0, db_1.dbExecute)('INSERT INTO payment_status (token, status, order_id, amount, method, payment_id) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE status = VALUES(status), order_id = VALUES(order_id), amount = VALUES(amount), method = VALUES(method), payment_id = VALUES(payment_id), updated_at = NOW()', [payment.transactionId, payment.status, payment.orderId, payment.amount, payment.method, payment.transactionId]);
@@ -602,7 +667,8 @@ router.put('/:id', auth_1.auth, auth_1.adminOnly, async (req, res) => {
         if (payment && (payment.status === 'paid' || payment.status === 'failed')) {
             if (payment.customerEmail) {
                 if (payment.status === 'paid') {
-                    (0, email_1.sendPaymentReceipt)(payment.customerEmail, { orderId: String(payment.orderId), amount: payment.amount, paymentId: payment.transactionId, eta: etaText, details: orderDetails }).catch(() => { });
+                    (0, email_1.sendPaymentReceipt)(payment.customerEmail, { orderId: String(payment.orderId), amount: payment.amount, paymentId: payment.transactionId, eta: etaText, details: orderDetails })
+                        .catch((err) => console.error('Payment invoice email failed', { orderId: String(payment.orderId), message: err?.message || err }));
                 }
                 else {
                     (0, email_1.sendPaymentFailed)(payment.customerEmail, { orderId: String(payment.orderId), amount: payment.amount, paymentId: payment.transactionId, eta: etaText, details: orderDetails }).catch(() => { });

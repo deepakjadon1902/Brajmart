@@ -1,43 +1,67 @@
+import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import SEO from './SEO';
 import { breadcrumbSchema } from '@/lib/seo';
+import { publishGooglePageView } from '@/lib/googleCommerce';
 
 const routeMeta: Record<string, { title: string; description: string; label: string }> = {
   '/customer-service': {
-    title: 'Customer Service | Brajmart Support',
-    description: 'Contact Brajmart customer service for help with orders, delivery, returns, refunds, payments and product concerns.',
+    title: 'Customer Service | BrajMart Support',
+    description: 'Contact BrajMart customer service for help with orders, delivery, returns, refunds, payments and product questions.',
     label: 'Customer Service',
   },
   '/shipping-delivery': {
-    title: 'Shipping and Delivery Policy | Brajmart',
-    description: 'Read Brajmart shipping charges, delivery timelines, Prasadam dispatch information, packaging standards and pan-India coverage.',
+    title: 'Shipping and Delivery Policy | BrajMart',
+    description: 'Check delivery serviceability, current shipping charges and delivery estimates for BrajMart orders.',
     label: 'Shipping and Delivery',
   },
   '/return-policy': {
-    title: 'Return and Refund Policy | Brajmart',
-    description: 'Understand Brajmart return eligibility, non-returnable products, refund timelines and the process for damaged or incorrect orders.',
+    title: 'Return and Refund Policy | BrajMart',
+    description: 'Review BrajMart return eligibility, non-returnable products, refund information and support steps for damaged or incorrect orders.',
     label: 'Return Policy',
   },
   '/privacy-policy': {
-    title: 'Privacy Policy | Brajmart',
-    description: 'Learn how Brajmart collects, uses, protects and retains customer information for accounts, orders, delivery and support.',
+    title: 'Privacy Policy | BrajMart',
+    description: 'Learn how BrajMart collects, uses, protects and retains customer information for accounts, orders, delivery and support.',
     label: 'Privacy Policy',
   },
   '/payment-method': {
-    title: 'Secure Payment Methods | Brajmart',
-    description: 'Review the secure payment methods supported by Brajmart, including UPI, cards, net banking and digital wallets.',
+    title: 'Payment Methods | BrajMart',
+    description: 'Review online payment options and cash-on-delivery availability for BrajMart orders.',
     label: 'Payment Methods',
   },
   '/terms': {
-    title: 'Terms and Conditions | Brajmart',
-    description: 'Read the terms governing Brajmart accounts, products, payments, orders, delivery, returns, intellectual property and website use.',
+    title: 'Terms and Conditions | BrajMart',
+    description: 'Read the terms governing BrajMart accounts, products, payments, orders, delivery, returns, intellectual property and website use.',
     label: 'Terms and Conditions',
   },
 };
 
 const RouteSEO = () => {
   const { pathname } = useLocation();
+  const lastPageView = useRef('');
   const meta = routeMeta[pathname];
+
+  useEffect(() => {
+    let frame = 0;
+    const publish = () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const pageTitle = document.title;
+        const key = `${pathname}:${pageTitle}`;
+        if (key === lastPageView.current) return;
+        if (publishGooglePageView(pathname, pageTitle)) lastPageView.current = key;
+      });
+    };
+    const handleConsentUpdate = () => publish();
+    publish();
+    window.addEventListener('brajmart:consent-updated', handleConsentUpdate);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener('brajmart:consent-updated', handleConsentUpdate);
+    };
+  }, [pathname]);
+
   if (!meta) return null;
   return (
     <SEO

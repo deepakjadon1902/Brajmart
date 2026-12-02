@@ -1,4 +1,5 @@
 import { lazy, Suspense, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
 import Navbar from '@/components/layout/Navbar';
 import CategoryNavbar from '@/components/layout/CategoryNavbar';
@@ -6,7 +7,8 @@ import HeroCarousel from '@/components/hero/HeroCarousel';
 import DeferredMount from '@/components/ui/DeferredMount';
 import { useProductStore, categoryToSlug } from '@/store/productStore';
 import SEO from '@/components/seo/SEO';
-import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, SITE_URL, breadcrumbSchema } from '@/lib/seo';
+import { DEFAULT_DESCRIPTION, DEFAULT_IMAGE, DEFAULT_TITLE, SITE_NAME, SITE_URL, breadcrumbSchema, getOrganizationSchema } from '@/lib/seo';
+import { useSettingsStore } from '@/store/settingsStore';
 import TrustBar from '@/components/sections/TrustBar';
 import PurposeDiscovery from '@/components/sections/PurposeDiscovery';
 import {
@@ -15,7 +17,6 @@ import {
   NewsletterEngagement,
   WhyBrajMart,
 } from '@/components/sections/HomeExperience';
-import { productTrustFaqs } from '@/data/productTrustFaqs';
 import CollectionSection from '@/components/sections/CollectionSection';
 import ExclusiveBooks from '@/components/sections/ExclusiveBooks';
 import ExclusiveShop from '@/components/sections/ExclusiveShop';
@@ -24,6 +25,7 @@ import Testimonials from '@/components/sections/Testimonials';
 import Footer from '@/components/layout/Footer';
 import { compareProductsByQuality } from '@/utils/productPresentation';
 import { pickHomeProducts } from '@/lib/homeProducts.mjs';
+import CatalogLoadError from '@/components/ui/CatalogLoadError';
 
 const ProductTrustFAQ = lazy(() => import('@/components/sections/ProductTrustFAQ'));
 
@@ -33,6 +35,10 @@ const displayCategoryName = (name: string) =>
 const Home = () => {
   const products = useProductStore((state) => state.products);
   const categories = useProductStore((state) => state.categories);
+  const catalogError = useProductStore((state) => state.error);
+  const catalogLoading = useProductStore((state) => state.loading);
+  const loadFromApi = useProductStore((state) => state.loadFromApi);
+  const storeLogo = useSettingsStore((state) => state.settings.storeLogo);
   const bestSellingProducts = useMemo(() => {
     const items = products.filter((product) => product.tags?.includes('bestseller'));
     return pickHomeProducts(items, compareProductsByQuality, false);
@@ -61,52 +67,16 @@ const Home = () => {
       ]
     : regularCategories;
   const homeSchema = [
-    {
-      '@context': 'https://schema.org',
-      '@type': 'Organization',
-      name: 'Brajmart',
-      url: SITE_URL,
-      logo: `${SITE_URL}/logo.png`,
-      description:
-        'Authentic spiritual and devotional products from Vrindavan, Mathura. Tulsi Malas, Prasadam, Puja Items, Deity Idols and Braj Yatra services delivered across India.',
-      address: {
-        '@type': 'PostalAddress',
-        streetAddress: 'Vrindavan',
-        addressLocality: 'Mathura',
-        addressRegion: 'Uttar Pradesh',
-        postalCode: '281121',
-        addressCountry: 'IN',
-      },
-      contactPoint: {
-        '@type': 'ContactPoint',
-        telephone: '+91-9634359003',
-        contactType: 'customer service',
-        availableLanguage: ['Hindi', 'English'],
-      },
-      sameAs: [
-        'https://www.instagram.com/brajmart_official',
-        'https://www.facebook.com/brajmart',
-      ],
-    },
+    getOrganizationSchema(storeLogo || DEFAULT_IMAGE),
     {
       '@context': 'https://schema.org',
       '@type': 'WebSite',
-      name: 'Brajmart',
+      '@id': `${SITE_URL}/#website`,
+      name: SITE_NAME,
       url: SITE_URL,
+      publisher: { '@id': `${SITE_URL}/#organization` },
     },
     breadcrumbSchema([{ name: 'Home', path: '/' }]),
-    {
-      '@context': 'https://schema.org',
-      '@type': 'FAQPage',
-      mainEntity: productTrustFaqs.map((faq) => ({
-        '@type': 'Question',
-        name: faq.question,
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: faq.answer,
-        },
-      })),
-    },
   ];
 
   return (
@@ -117,6 +87,26 @@ const Home = () => {
       <CategoryNavbar />
       <main id="main-content">
         <HeroCarousel />
+        {!catalogLoading && catalogError && products.length === 0 && (
+          <div className="storefront-shell px-4">
+            <CatalogLoadError
+              title="The product catalog is temporarily unavailable"
+              message="You can retry now. If it still does not load, please come back later or contact BrajMart support."
+              onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }}
+            />
+            <p className="-mt-4 mb-6 text-center text-sm text-muted-foreground"><Link to="/contact" className="font-semibold text-saffron underline underline-offset-2">Contact BrajMart support</Link></p>
+          </div>
+        )}
+          <section className="storefront-shell max-w-6xl py-5 sm:py-7" aria-labelledby="home-catalog-heading">
+            <div className="mx-auto max-w-3xl text-center">
+              <h2 id="home-catalog-heading" className="font-playfair text-xl font-bold text-foreground sm:text-2xl">
+                Shop devotional products for daily bhakti
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground sm:text-base">
+                BrajMart brings together prasadam, Tulsi malas, spiritual books, puja essentials, deity shringar, clothing and everyday products for devotees and households. Review each listing for its product details, options and availability.
+              </p>
+            </div>
+          </section>
         <TrustBar />
         <PurposeDiscovery categories={categories} />
 
@@ -136,9 +126,9 @@ const Home = () => {
       {bestSellingProducts.length > 0 && (
         <DeferredMount minHeight={390}>
           <CollectionSection
-            tag="MOST LOVED"
-            title="Most Selling Products"
-            subtitle="Top picks from our devotee community"
+            tag="FEATURED PRODUCTS"
+            title="Featured Devotional Products"
+            subtitle="A selection from the current BrajMart catalog."
             products={bestSellingProducts}
             maxProducts={6}
             viewAllLink="/products?tag=bestseller"

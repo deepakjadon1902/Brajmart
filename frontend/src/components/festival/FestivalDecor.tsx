@@ -3,7 +3,6 @@ import { useLocation } from 'react-router-dom';
 import { DiwaliLampCluster, FestivalIcon, type FestivalMotif } from './FestivalArtwork';
 import { useFestivalTheme, type FestivalSurface } from './festivalTheme';
 import DiwaliFireworks from './DiwaliFireworks';
-import './festival.css';
 
 export function FestivalToran({ surface = 'storefront' }: { surface?: FestivalSurface }) {
   const theme = useFestivalTheme(surface);

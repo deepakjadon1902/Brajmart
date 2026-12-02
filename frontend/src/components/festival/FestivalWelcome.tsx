@@ -6,7 +6,6 @@ import { useSettingsStore, type FestivalTheme } from '@/store/settingsStore';
 import { FestivalArtwork } from './FestivalArtwork';
 import { festivalCopy, useFestivalTheme } from './festivalTheme';
 import DiwaliFireworks from './DiwaliFireworks';
-import './festival.css';
 
 export default function FestivalWelcome({ delay = 650 }: { delay?: number }) {
   const theme = useFestivalTheme();

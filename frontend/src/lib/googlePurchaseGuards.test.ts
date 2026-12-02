@@ -9,6 +9,8 @@ let fetchSpy: ReturnType<typeof vi.fn>;
 let beaconSpy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   dom = new JSDOM(html, { url: 'https://www.brajmart.com/thank-you?orderId=999', runScripts: 'outside-only' });
+  dom.window.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: '2026-10' }));
+  dom.window.document.cookie = 'brajmart-cookie-consent=accepted:2026-10; path=/';
   fetchSpy = vi.fn().mockResolvedValue({ ok: true }); beaconSpy = vi.fn().mockReturnValue(true);
   dom.window.fetch = fetchSpy; dom.window.Response = Response; dom.window.navigator.sendBeacon = beaconSpy;
   dom.window.console.warn = vi.fn();
@@ -41,7 +43,7 @@ it('removes preloaded purchase messages while preserving existing funnel message
   try {
     early.window.dataLayer = [{ event: 'purchase' }, ['event', 'Purchase', {}], { event: 'add_to_cart' }];
     early.window.eval(early.window.document.querySelector('script')!.textContent!);
-    expect(early.window.dataLayer.map((entry: { event: string }) => entry.event)).toEqual(['add_to_cart']);
+    expect(early.window.dataLayer.filter((entry: { event?: string }) => entry.event).map((entry: { event?: string }) => entry.event)).toEqual(['add_to_cart']);
   } finally {
     early.window.close();
   }

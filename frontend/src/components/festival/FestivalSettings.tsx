@@ -1,10 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Power } from 'lucide-react';
 import { useSettingsStore, type FestivalTheme } from '@/store/settingsStore';
 import { updatePublicSettings } from '@/lib/api';
 import { FestivalArtwork } from './FestivalArtwork';
-import { festivalCopy } from './festivalTheme';
-import './festival.css';
+import { festivalCopy, loadFestivalStyles } from './festivalTheme';
 
 export default function FestivalSettings({ disabled = false }: { disabled?: boolean }) {
   const theme = useSettingsStore(s => s.settings.festivalTheme);
@@ -13,6 +12,12 @@ export default function FestivalSettings({ disabled = false }: { disabled?: bool
   const [error, setError] = useState('');
   const [message, setMessage] = useState('Choose a festival for your storefront and admin dashboard.');
   const busy = useRef(false);
+
+  useEffect(() => {
+    void loadFestivalStyles().catch((error) => {
+      console.error('Could not load festival styles.', error);
+    });
+  }, []);
 
   const selectTheme = async (next: FestivalTheme) => {
     if (disabled || busy.current || next === theme) return;

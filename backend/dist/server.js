@@ -16,6 +16,8 @@ const categories_1 = __importDefault(require("./routes/categories"));
 const orders_1 = __importDefault(require("./routes/orders"));
 const shippingLabels_1 = __importDefault(require("./routes/shippingLabels"));
 const payments_1 = __importDefault(require("./routes/payments"));
+const payu_1 = __importDefault(require("./routes/payu"));
+const cashfree_1 = __importDefault(require("./routes/cashfree"));
 const settings_1 = __importDefault(require("./routes/settings"));
 const upload_1 = __importDefault(require("./routes/upload"));
 const razorpay_1 = __importDefault(require("./routes/razorpay"));
@@ -102,11 +104,22 @@ const corsOptions = (req, callback) => {
         return callback(Object.assign(new Error(`CORS blocked origin: ${origin}`), { status: 403 }));
     callback(null, { origin: true, credentials: true });
 };
-app.use((0, cors_1.default)(corsOptions));
+const corsMiddleware = (0, cors_1.default)(corsOptions);
+app.use((req, res, next) => {
+    // PayU returns to this endpoint with a signed form POST from its own domain.
+    // It is a top-level browser navigation, so CORS does not apply. Skip the
+    // global origin rejection here; the callback route verifies PayU's SHA-512
+    // signature before it updates the order or redirects the customer.
+    const requestPath = String(req.path || '').replace(/\/+$/, '').toLowerCase();
+    if (requestPath === '/api/payu/callback')
+        return next();
+    return corsMiddleware(req, res, next);
+});
 app.use(express_1.default.json({
     limit: '50mb',
     verify: (req, _res, buf) => {
-        if (req.originalUrl === '/api/razorpay/webhook') {
+        const pathname = req.originalUrl?.split('?')[0].replace(/\/+$/, '').toLowerCase();
+        if (pathname === '/api/razorpay/webhook' || pathname === '/api/cashfree/webhook') {
             req.rawBody = buf.toString('utf8');
         }
     },
@@ -166,6 +179,8 @@ app.use('/api/categories', categories_1.default);
 app.use('/api/orders', orders_1.default);
 app.use('/api/shipping-labels', shippingLabels_1.default);
 app.use('/api/payments', payments_1.default);
+app.use('/api/payu', payu_1.default);
+app.use('/api/cashfree', cashfree_1.default);
 app.use('/api/settings', settings_1.default);
 app.use('/api/upload', upload_1.default);
 app.use('/api/razorpay', razorpay_1.default);

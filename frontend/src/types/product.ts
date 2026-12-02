@@ -16,6 +16,8 @@ export interface Product {
   metaDescription?: string;
   rating: number;
   reviewCount: number;
+  /** True only when these values come from the public aggregate of approved reviews. */
+  hasApprovedReviews?: boolean;
   badge?: 'new' | 'bestseller' | 'combo' | 'exclusive';
   tags?: string[];
   showOnHome?: boolean;
@@ -27,6 +29,8 @@ export interface Product {
   reservedQuantity?: number;
   lowStockThreshold?: number;
   sku?: string;
+  /** Set during catalog build from all published products; false when a SKU is duplicated. */
+  skuIsUnique?: boolean;
   hsnCode?: string | null;
   unit?: string | null;
   gstRate?: number | null;

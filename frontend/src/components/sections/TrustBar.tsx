@@ -5,24 +5,24 @@ import { formatPrice } from '@/utils/formatPrice';
 const getTrustItems = (shippingTitle: string) => [
   {
     icon: ShieldCheck,
-    title: 'Vrindavan Authentic',
-    subtitle: 'Temple-sourced products',
+    title: 'Product details',
+    subtitle: 'Review the listing before ordering',
   },
   {
     icon: Truck,
     title: shippingTitle,
-    subtitle: 'Fast delivery across India',
+    subtitle: 'Check charges at checkout',
     titleClassName: 'text-tulsi',
   },
   {
     icon: BadgeCheck,
-    title: '100% Genuine',
-    subtitle: 'No duplicate items',
+    title: 'Live availability',
+    subtitle: 'Stock shown on product pages',
   },
   {
     icon: RefreshCcw,
-    title: 'Easy Returns',
-    subtitle: 'Hassle-free policy',
+    title: 'Order support',
+    subtitle: 'Track orders or contact us',
   },
 ];
 

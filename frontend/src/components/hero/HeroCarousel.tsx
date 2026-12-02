@@ -18,9 +18,9 @@ const HeroCarousel = () => {
   const fallbackSlide = useMemo<HeroSlide>(
     () => ({
       id: 'fallback-hero',
-      tag: 'AUTHENTIC BRAJ DEVOTIONAL GOODS',
-      title: 'Bring the Blessings of Vrindavan Home',
-      subtitle: 'Authentic devotional products, spiritual books, prasadam and sacred essentials, carefully selected from Braj.',
+      tag: 'DEVOTIONAL PRODUCTS',
+      title: 'Explore Devotional Products from BrajMart',
+      subtitle: 'Browse prasadam, spiritual books, puja items, deity shringar, clothing and accessories from the BrajMart catalog.',
       cta: 'Explore Divine Collection',
     }),
     []
@@ -98,7 +98,7 @@ const HeroCarousel = () => {
     <section className="relative bg-background">
       <div className="relative w-full">
         <div className="relative overflow-hidden bg-brand-raised">
-          <div className="relative h-[clamp(140px,41vw,178px)] w-full sm:aspect-[480/133] sm:h-auto sm:min-h-[260px] md:min-h-0">
+          <div className={`relative h-[clamp(140px,41vw,178px)] w-full sm:aspect-[480/133] sm:h-auto sm:min-h-[260px] md:min-h-0 ${visibleSlide?.image ? '' : 'hidden sm:block'}`}>
             {visibleSlide?.image ? (
               <picture>
                 <source
@@ -145,35 +145,36 @@ const HeroCarousel = () => {
 
             <div className="absolute inset-0 bg-gradient-to-r from-black/62 via-black/22 to-transparent md:from-black/48" aria-hidden="true" />
 
-            <div className="absolute inset-x-0 bottom-0 hidden items-end justify-start px-4 pb-6 pt-8 sm:flex sm:px-7 sm:pb-9 md:px-14 md:pb-10 lg:px-20">
-              <div className="max-w-[18rem] text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] sm:max-w-sm md:max-w-[34rem]">
-                {visibleSlide.tag && (
-                  <span className="block text-[0.58rem] font-bold uppercase tracking-[0.16em] text-gold-light sm:text-[0.68rem] md:text-xs">
-                    {visibleSlide.tag}
-                  </span>
-                )}
-                <h1 className="mt-2 font-playfair text-2xl font-bold leading-[1.04] text-white sm:text-4xl md:text-5xl">
-                  {visibleSlide.title}
-                </h1>
-                {visibleSlide.subtitle && (
-                  <p className="mt-3 line-clamp-3 max-w-xl text-sm font-medium leading-6 text-white/88 sm:text-base md:text-lg">
-                    {visibleSlide.subtitle}
-                  </p>
-                )}
-                <div className="mt-4 flex flex-wrap gap-2 sm:gap-3">
-                  <Link
-                    to="/products"
-                    className="rounded-lg bg-saffron px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-maroon sm:px-5 sm:py-3 sm:text-sm premium-focus"
-                  >
-                    {visibleSlide.cta || 'Explore Divine Collection'}
-                  </Link>
-                  <Link
-                    to="/products?tag=bestseller"
-                    className="rounded-lg border border-white/40 bg-white/10 px-4 py-2.5 text-xs font-bold text-white backdrop-blur transition hover:bg-white/18 sm:px-5 sm:py-3 sm:text-sm premium-focus"
-                  >
-                    Shop Best Sellers
-                  </Link>
-                </div>
+          </div>
+
+          <div className="relative bg-card px-4 py-4 text-center sm:absolute sm:inset-x-0 sm:bottom-0 sm:flex sm:items-end sm:justify-start sm:bg-transparent sm:px-7 sm:pb-9 sm:pt-8 md:px-14 md:pb-10 lg:px-20">
+            <div className="mx-auto max-w-xl text-foreground sm:mx-0 sm:max-w-sm sm:text-white sm:drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] md:max-w-[34rem]">
+              {visibleSlide.tag && (
+                <span className="block text-[0.58rem] font-bold uppercase tracking-[0.16em] text-saffron sm:text-gold-light sm:text-[0.68rem] md:text-xs">
+                  {visibleSlide.tag}
+                </span>
+              )}
+              <h1 className="mt-1 font-playfair text-2xl font-bold leading-[1.08] text-maroon sm:mt-2 sm:text-4xl sm:leading-[1.04] sm:text-white md:text-5xl">
+                {visibleSlide.title}
+              </h1>
+              {visibleSlide.subtitle && (
+                <p className="mx-auto mt-2 max-w-xl text-sm font-medium leading-5 text-muted-foreground sm:mx-0 sm:mt-3 sm:line-clamp-3 sm:leading-6 sm:text-white/88 sm:text-base md:text-lg">
+                  {visibleSlide.subtitle}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap justify-center gap-2 sm:mt-4 sm:justify-start sm:gap-3">
+                <Link
+                  to="/products"
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-saffron px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-maroon sm:w-auto sm:px-5 sm:py-3 sm:text-sm premium-focus"
+                >
+                  {visibleSlide.cta || 'Explore Divine Collection'}
+                </Link>
+                <Link
+                  to="/products?tag=bestseller"
+                  className="hidden min-h-11 items-center justify-center rounded-lg border border-white/40 bg-white/10 px-4 py-2.5 text-xs font-bold text-white backdrop-blur transition hover:bg-white/18 sm:inline-flex sm:px-5 sm:py-3 sm:text-sm premium-focus"
+                >
+                  Shop Featured Products
+                </Link>
               </div>
             </div>
           </div>

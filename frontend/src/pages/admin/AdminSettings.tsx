@@ -727,12 +727,12 @@ const AdminSettings = () => {
       {activeTab === 'hero' && (
         <div className="admin-settings-panel space-y-4">
           <h2 className="text-lg font-semibold text-white flex items-center gap-2"><Image size={18} /> Hero Badges</h2>
-          <p className="text-xs text-slate-400">These appear below the hero section (e.g., Temple Authenticated, 100% Organic).</p>
+          <p className="text-xs text-slate-400">These appear below the hero section. Use short, accurate claims that are supported by BrajMart’s current products or policies.</p>
           <div className="flex gap-2">
             <input
               value={newHeroBadge}
               onChange={(e) => setNewHeroBadge(e.target.value)}
-              placeholder="Temple Authenticated"
+              placeholder="Example: Check delivery by PIN code"
               className="flex-1 px-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none"
             />
             <button onClick={addHeroBadge} className="px-4 py-2.5 rounded-xl bg-amber-500 text-white text-sm font-semibold">

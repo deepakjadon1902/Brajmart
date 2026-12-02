@@ -3,15 +3,19 @@ import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product } from '@/types/product';
 import ProductCard from './ProductCard';
+import { useTrackGoogleItemList } from '@/lib/googleCommerce';
 
 interface ProductCarouselProps {
   products: Product[];
   priority?: boolean;
   viewAllLink?: string;
+  listId?: string;
+  listName?: string;
 }
 
-const ProductCarousel = ({ products, priority = false, viewAllLink }: ProductCarouselProps) => {
+const ProductCarousel = ({ products, priority = false, viewAllLink, listId = 'product-carousel', listName = 'Featured products' }: ProductCarouselProps) => {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useTrackGoogleItemList(products, listId, listName);
 
   const scrollByPage = useCallback((direction: -1 | 1) => {
     const scroller = scrollerRef.current;
@@ -26,7 +30,7 @@ const ProductCarousel = ({ products, priority = false, viewAllLink }: ProductCar
   const scrollNext = useCallback(() => scrollByPage(1), [scrollByPage]);
 
   return (
-    <div className="relative group/carousel">
+    <div ref={listRef} className="relative group/carousel">
       <div
         ref={scrollerRef}
         className="overflow-x-auto overscroll-x-contain scroll-smooth scrollbar-hide"

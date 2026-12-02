@@ -140,3 +140,13 @@ test('saved coupons reduce item revenue without negative prices on free items', 
   assert.equal(params.items[1].price, 0);
   assert.equal(Math.round(params.items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100), 299);
 });
+test('purchase item payload includes only the available product category and selected size/piece variants', () => {
+  const params = buildGooglePurchaseParams({ id: 42, total: 159, items: [{
+    id: '101', name: 'Tulsi Mala', category: 'Mala', quantity: 1, price: 100,
+    selectedSize: '8 mm', selectedPieces: 5,
+  }] });
+  assert.deepEqual(params.items[0], {
+    item_id: '101', item_name: 'Tulsi Mala', item_category: 'Mala', item_variant: '8 mm / 5 pieces', quantity: 1, price: 100,
+  });
+  assert.doesNotMatch(JSON.stringify(params), /email|phone|address/i);
+});

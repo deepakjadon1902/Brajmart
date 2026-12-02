@@ -169,10 +169,19 @@ router.get('/admin/cart-favorites', auth_1.auth, auth_1.adminOnly, async (req, r
       `),
         ]);
         const orderedProducts = (0, customerInterest_1.buildOrderedProductSet)(orderRows);
-        res.json((0, customerInterest_1.mergeCustomerInterestRows)([
+        const interests = (0, customerInterest_1.mergeCustomerInterestRows)([
             { source: 'cart', rows: cartRows },
             { source: 'favorite', rows: wishlistRows },
-        ], orderedProducts));
+        ], orderedProducts);
+        const emails = Array.from(new Set(interests.map((entry) => String(entry.email || '').trim().toLowerCase()).filter(Boolean)));
+        const preferences = emails.length
+            ? await (0, db_1.dbQuery)(`SELECT email, whatsapp_followup_consent FROM email_contact_preferences WHERE email IN (${emails.map(() => '?').join(',')})`, emails)
+            : [];
+        const whatsappConsentByEmail = new Map(preferences.map((row) => [String(row.email).toLowerCase(), Boolean(Number(row.whatsapp_followup_consent))]));
+        res.json(interests.map((entry) => ({
+            ...entry,
+            whatsappConsent: whatsappConsentByEmail.get(String(entry.email || '').toLowerCase()) === true,
+        })));
     }
     catch (err) {
         res.status(500).json({ message: err.message });

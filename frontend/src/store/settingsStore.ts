@@ -93,7 +93,7 @@ export const useSettingsStore = create<SettingsStore>()(
         favicon: '',
         metaTitle: '',
         metaDescription: '',
-        heroBadges: ['??? Temple Authenticated', '?? 100% Organic', '?? Pan-India Delivery'],
+        heroBadges: ['Product details on each listing', 'Check delivery by PIN code', 'Order support available'],
       },
       updateSettings: (partial) =>
         set((s) => {

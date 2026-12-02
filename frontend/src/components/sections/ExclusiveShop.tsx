@@ -17,7 +17,7 @@ const ExclusiveShop = () => (
           Your Gateway to Divine Bhakti
         </h3>
         <p className="text-primary-foreground/70 text-sm max-w-lg mx-auto mb-8">
-          Handpicked, temple-authenticated, premium spiritual products curated exclusively for true devotees.
+          Browse devotional products for puja, reading, home mandir use and gifting from BrajMart’s catalog.
         </p>
         <button
   onClick={() => window.location.href = "/category/brajmart-special"}

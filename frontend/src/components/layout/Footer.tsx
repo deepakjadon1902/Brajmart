@@ -5,6 +5,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { toResponsiveImageUrl } from '@/utils/responsiveImage';
 import { categoryToSlug, useProductStore } from '@/store/productStore';
 import { FestivalFooter } from '@/components/festival/FestivalDecor';
+import { openCookiePreferences } from '@/lib/cookieConsent';
 
 const footerLinks = {
   'Get to Know Us': [
@@ -177,6 +178,13 @@ const Footer = () => {
                       </Link>
                     </li>
                   ))}
+                  {title === 'Quick Links' && (
+                    <li>
+                      <button type="button" onClick={openCookiePreferences} className="text-left text-primary-foreground/60 text-xs hover:text-primary-foreground transition-colors">
+                        Cookie preferences
+                      </button>
+                    </li>
+                  )}
                 </ul>
               </div>
             ))}

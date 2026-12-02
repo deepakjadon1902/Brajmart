@@ -3,11 +3,11 @@ import { ScrollReveal } from '@/components/ui/ScrollReveal';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { productTrustFaqs } from '@/data/productTrustFaqs';
 
-const trustWords = ['Authenticity', 'Purity', 'Devotion', 'Support'];
+const trustWords = ['Product details', 'Available options', 'Delivery checks', 'Order support'];
 const trustProofs = [
-  ['Clear details', 'Names, photos, pricing and stock are visible before checkout.'],
-  ['Devotional care', 'Items are presented for respectful puja, gifting and daily use.'],
-  ['Order confidence', 'Cart, COD and payment choices stay clear before placing an order.'],
+  ['Product information', 'Review the listed product name, photos, price, options and stock status.'],
+  ['Delivery details', 'Check delivery serviceability and current charges by PIN code at checkout.'],
+  ['Order support', 'Track order progress or use BrajMart’s listed support channels for help.'],
 ];
 
 const ProductTrustFAQ = () => (
@@ -17,7 +17,7 @@ const ProductTrustFAQ = () => (
         <SectionHeader
           tag="PRODUCT TRUST"
           title="Questions before bringing devotion home"
-          subtitle="A clear guide to authenticity, purity, product choice and safe ordering on BrajMart."
+          subtitle="A clear guide to product selection, cart updates and order details on BrajMart."
         />
       </div>
 
@@ -28,7 +28,7 @@ const ProductTrustFAQ = () => (
               Built around faith, clarity and care.
             </h3>
             <p className="mt-3 text-sm leading-7 text-muted-foreground">
-              BrajMart keeps devotional shopping simple: clear product details, respectful presentation, support before checkout and safe order choices.
+              Review each listing, choose the options shown for that product, and check your cart and delivery details before placing an order.
             </p>
 
             <div className="mt-5 flex flex-wrap gap-2">

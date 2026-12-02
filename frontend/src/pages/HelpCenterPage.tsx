@@ -18,14 +18,14 @@ const topics = [
 ];
 
 const faqs = [
-  { q: 'How do I track my order?', a: 'You can track your order by visiting the "My Orders" section in your profile or using the Track Order page. Enter your order ID and registered email to get real-time status updates.' },
-  { q: 'What payment methods do you accept?', a: 'We accept UPI (Google Pay, PhonePe, Paytm), Credit/Debit Cards (Visa, Mastercard, RuPay), Net Banking, and Wallets across India.' },
-  { q: 'How long does delivery take?', a: 'Standard delivery takes 5-7 business days. Express delivery (available in select cities) takes 2-3 business days. Prasadam orders are dispatched within 24 hours for freshness.' },
-  { q: 'Can I return a product?', a: 'Yes, most products can be returned within 7 days of delivery. Perishable items like Prasadam are non-returnable. Visit our Return Policy page for complete details.' },
-  { q: 'Are your products authentic?', a: 'Absolutely! All our products are sourced directly from Vrindavan temples, certified artisans, and organic farms. Each product comes with an authenticity guarantee.' },
-  { q: 'Do you ship internationally?', a: 'Currently we ship across India. International shipping is coming soon. Join our newsletter to be notified when we launch international delivery.' },
-  { q: 'How do I apply a coupon code?', a: 'Enter your coupon code in the "Apply Coupon" field on the Cart page before checkout. The discount will be applied automatically to eligible products.' },
-  { q: 'What if I receive a damaged product?', a: 'Contact us within 48 hours of delivery with photos of the damaged product. We\'ll arrange a free replacement or full refund — no questions asked.' },
+  { q: 'How do I track my order?', a: 'Use the Track Order page or the orders section of your profile and enter the information requested. The status shown depends on the updates available for your order.' },
+  { q: 'What payment methods do you accept?', a: 'Choose from the online payment options shown at checkout. Cash on delivery appears only when the items in your order and delivery PIN code are eligible.' },
+  { q: 'How long does delivery take?', a: 'The product page shows the current configured delivery estimate after dispatch. Enter your delivery PIN code at checkout to check serviceability and review the current shipping charge.' },
+  { q: 'Can I return a product?', a: 'Return eligibility depends on the product and its condition. Read the Return Policy for the current rules, or contact customer support with your order details.' },
+  { q: 'Are your products authentic?', a: 'Check the product description and any sourcing information shown on its individual page. Contact BrajMart support if you need details that are not listed.' },
+  { q: 'Do you ship internationally?', a: 'BrajMart currently lists delivery within India. Contact support before ordering if you need to ask about delivery outside India.' },
+  { q: 'How do I apply a coupon code?', a: 'Enter the coupon code in the cart or checkout and review whether the discount applies to your order before placing it.' },
+  { q: 'What if I receive a damaged product?', a: 'Contact support within 48 hours of delivery with your order details and photos of the item. Review the Return Policy for the current eligibility rules and next steps.' },
 ];
 
 const HelpCenterPage = () => {
@@ -38,21 +38,10 @@ const HelpCenterPage = () => {
         title="Help Center | BrajMart Support & FAQs"
         description="Find answers about orders, shipping, returns, payments and account support at BrajMart. Search FAQs or browse help topics."
         path="/help-center"
-        schema={[
-          breadcrumbSchema([
-            { name: 'Home', path: '/' },
-            { name: 'Help Center', path: '/help-center' },
-          ]),
-          {
-            '@context': 'https://schema.org',
-            '@type': 'FAQPage',
-            mainEntity: faqs.map((faq) => ({
-              '@type': 'Question',
-              name: faq.q,
-              acceptedAnswer: { '@type': 'Answer', text: faq.a },
-            })),
-          },
-        ]}
+        schema={breadcrumbSchema([
+          { name: 'Home', path: '/' },
+          { name: 'Help Center', path: '/help-center' },
+        ])}
       />
       <Navbar />
 

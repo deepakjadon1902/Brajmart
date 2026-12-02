@@ -5,6 +5,7 @@ import { fetchCart, updateCart, clearCartApi, getAuthToken, type PersistedProduc
 import { productToMetaPixelParams, trackMetaPixelEvent } from '@/lib/metaPixel';
 import { createUserScopedStorage } from '@/lib/userStorage';
 import { getValidSavings } from '@/utils/productPresentation';
+import { googleCommerceValue, productToGoogleCommerceItem, publishGoogleCommerceEvent } from '@/lib/googleCommerce';
 
 export interface CartItem {
   product: Product;
@@ -150,21 +151,35 @@ export const useCartStore = create<CartStore>()(
           items = [...state.items, candidate];
         }
         queueCartSync(items);
-        trackMetaPixelEvent('AddToCart', productToMetaPixelParams(product, safeQuantity));
+        const commerceItem = productToGoogleCommerceItem(product, safeQuantity);
+        trackMetaPixelEvent('AddToCart', productToMetaPixelParams(product, safeQuantity), {
+          ecommerceItems: [commerceItem],
+          ecommerceValue: googleCommerceValue([commerceItem]),
+        });
         return { items, lastAddedProductId: product.id };
       }),
       removeItem: (target) => set((state) => {
         const key = getCartLineKey(target);
+        const removed = state.items.find((item) => getCartLineKey(item) === key);
         const items = state.items.filter((item) => getCartLineKey(item) !== key);
         queueCartSync(items);
+        if (removed) {
+          const commerceItem = productToGoogleCommerceItem(removed.product, removed.quantity);
+          publishGoogleCommerceEvent('remove_from_cart', { items: [commerceItem], value: googleCommerceValue([commerceItem]) });
+        }
         return { items };
       }),
       updateQuantity: (target, quantity) => set((state) => {
         const key = getCartLineKey(target);
+        const removed = quantity <= 0 ? state.items.find((item) => getCartLineKey(item) === key) : undefined;
         const items = quantity <= 0
           ? state.items.filter((item) => getCartLineKey(item) !== key)
           : state.items.map((item) => getCartLineKey(item) === key ? { ...item, quantity } : item);
         queueCartSync(items);
+        if (removed) {
+          const commerceItem = productToGoogleCommerceItem(removed.product, removed.quantity);
+          publishGoogleCommerceEvent('remove_from_cart', { items: [commerceItem], value: googleCommerceValue([commerceItem]) });
+        }
         return { items };
       }),
       reconcileValidatedItems: (validatedItems) => set((state) => {

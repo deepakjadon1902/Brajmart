@@ -6,7 +6,6 @@ import { Helmet } from "react-helmet-async";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Home from "./pages/Home";
 import { fetchPublicSettings, productEventsUrl } from "./lib/api";
 import { FestivalDecorations } from '@/components/festival/FestivalDecor';
 import FestivalWelcome from '@/components/festival/FestivalWelcome';
@@ -15,7 +14,7 @@ import { useProductStore } from "./store/productStore";
 import { useCartStore } from "./store/cartStore";
 import { useAuthStore } from "./store/authStore";
 import { useWishlistStore } from "./store/wishlistStore";
-import { DEFAULT_IMAGE, SITE_URL } from "./lib/seo";
+import { DEFAULT_IMAGE, SITE_NAME } from "./lib/seo";
 import WhatsAppButton from "./components/layout/WhatsAppButton";
 import RouteSEO from "./components/seo/RouteSEO";
 import MobileBottomNav from "./components/layout/MobileBottomNav";
@@ -139,6 +138,7 @@ const preloadableRoute = <P extends object = Record<string, never>>(
   return RouteComponent;
 };
 
+const Home = preloadableRoute(() => import("./pages/Home"));
 const ProductsPage = preloadableRoute(() => import("./pages/ProductsPage"));
 const CategoriesPage = preloadableRoute(() => import("./pages/CategoriesPage"));
 const CategoryPage = preloadableRoute(() => import("./pages/CategoryPage"));
@@ -174,6 +174,7 @@ const AdminUsers = lazy(() => import("./pages/admin/AdminUsers"));
 const AdminCartFavorites = lazy(() => import("./pages/admin/AdminCartFavorites"));
 const AdminPendingPayments = lazy(() => import("./pages/admin/AdminPendingPayments"));
 const AdminAnalytics = lazy(() => import("./pages/admin/AdminAnalytics"));
+const AdminGrowthDashboard = lazy(() => import("./pages/admin/AdminGrowthDashboard"));
 const AdminShipments = lazy(() => import("./pages/admin/AdminShipments"));
 const AdminPayments = lazy(() => import("./pages/admin/AdminPayments"));
 const AdminSettings = lazy(() => import("./pages/admin/AdminSettings"));
@@ -190,6 +191,7 @@ const suspenseRoute = (element: ReactElement) => (
 export const preloadRouteForPath = (pathname: string) => {
   const preloaders: Array<Promise<unknown>> = [];
 
+  if (pathname === '/') preloaders.push(Home.preload());
   if (pathname === '/products' || pathname === '/shop') preloaders.push(ProductsPage.preload());
   if (pathname === '/categories') preloaders.push(CategoriesPage.preload());
   if (pathname.startsWith('/category/')) preloaders.push(CategoryPage.preload());
@@ -299,13 +301,6 @@ const App = () => {
   const authToken = useAuthStore((s) => s.token);
   const brandImage = settings.storeLogo || DEFAULT_IMAGE;
   const favicon = settings.favicon || DEFAULT_FAVICON_URL;
-  const organizationSchema = {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    name: "Brajmart",
-    url: SITE_URL,
-    logo: DEFAULT_IMAGE,
-  };
   const sanitizeBadges = (badges?: string[]) =>
     (badges || []).filter((b) => !/\bCOD\b/i.test(b) && !/cash on delivery/i.test(b));
 
@@ -423,11 +418,10 @@ const App = () => {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Helmet>
-          <meta name="author" content={settings.storeName} />
+          <meta name="author" content={settings.storeName || SITE_NAME} />
           <meta property="og:image" content={brandImage} />
           <meta name="twitter:image" content={brandImage} />
           <link rel="icon" href={favicon} />
-          <script type="application/ld+json">{JSON.stringify(organizationSchema)}</script>
         </Helmet>
         <Toaster />
         <Sonner />
@@ -497,6 +491,7 @@ const App = () => {
             <Route path="cart-favorites" element={suspenseRoute(<AdminCartFavorites />)} />
             <Route path="pending-payments" element={suspenseRoute(<AdminPendingPayments />)} />
             <Route path="analytics" element={suspenseRoute(<AdminAnalytics />)} />
+            <Route path="growth" element={suspenseRoute(<AdminGrowthDashboard />)} />
             <Route path="shipments" element={suspenseRoute(<AdminShipments />)} />
             <Route path="payments" element={suspenseRoute(<AdminPayments />)} />
             <Route path="settings" element={suspenseRoute(<AdminSettings />)} />

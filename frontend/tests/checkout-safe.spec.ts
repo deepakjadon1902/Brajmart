@@ -119,6 +119,8 @@ const mockCheckoutApis = async (page: import('@playwright/test').Page, validatio
 
 const seedCart = async (page: import('@playwright/test').Page) => {
   await page.goto('/products');
+  const cookieChoice = page.getByRole('button', { name: 'Not now' });
+  if (await cookieChoice.isVisible().catch(() => false)) await cookieChoice.click();
   await page.getByRole('button', { name: /buy now: phase qa tulsi mala/i }).click();
   await expect(page).toHaveURL(/\/checkout$/);
 };

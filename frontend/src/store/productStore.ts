@@ -254,9 +254,9 @@ if (typeof window !== 'undefined') {
 
 export const categorySlugMap: Record<string, string> = {
   'prasadam': 'Prasadam',
-  'spiritual-books': 'Spiritual Books',
+  'spiritual-books': 'Books',
   'idols-shringar': 'Idols & Shringar',
-  'incense-pooja': 'Incense & Pooja',
+  'incense-pooja': 'Incense/Pooja Items',
   'incense-pooja-items': 'Incense/Pooja Items',
   'accessories': 'Accessories',
   'clothing': 'Clothing',

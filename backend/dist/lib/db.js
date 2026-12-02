@@ -3,12 +3,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.withDbTransaction = exports.dbExecute = exports.dbQuery = exports.isDbConnected = exports.connectDb = exports.describeDbTarget = exports.guardDdlConnection = exports.withMigrationDdlPermit = exports.assertNoRuntimeDdl = exports.RuntimeDdlForbiddenError = void 0;
+exports.withDbTransaction = exports.dbExecute = exports.dbQuery = exports.startDbReconnectScheduler = exports.isDbConnected = exports.connectDb = exports.describeDbTarget = exports.guardDdlConnection = exports.withMigrationDdlPermit = exports.assertNoRuntimeDdl = exports.RuntimeDdlForbiddenError = void 0;
 const async_hooks_1 = require("async_hooks");
 const promise_1 = __importDefault(require("mysql2/promise"));
 const automaticMigrationPolicy_1 = require("./automaticMigrationPolicy");
 let pool = null;
 let connected = false;
+let connecting = null;
+let reconnectTimer = null;
 const migrationDdlPermit = new async_hooks_1.AsyncLocalStorage();
 class RuntimeDdlForbiddenError extends Error {
     constructor() {
@@ -67,14 +69,14 @@ const describeDbTarget = () => {
     return `${host || '<missing-host>'}:${port}/${database || '<missing-db>'}`;
 };
 exports.describeDbTarget = describeDbTarget;
-const connectDb = async () => {
+const connectDbAttempt = async () => {
     const { host, user, database, password, port, connectTimeout } = getConfig();
     if (!host || !user || !database) {
         connected = false;
         throw new Error('DB_HOST/DB_USER/DB_NAME is not set.');
     }
     try {
-        pool = promise_1.default.createPool({
+        pool ?? (pool = promise_1.default.createPool({
             host,
             user,
             database,
@@ -85,7 +87,7 @@ const connectDb = async () => {
             queueLimit: 0,
             timezone: 'Z',
             connectTimeout,
-        });
+        }));
         await pool.query('SELECT 1');
         connected = true;
         console.log('MySQL connected');
@@ -95,9 +97,29 @@ const connectDb = async () => {
         throw err;
     }
 };
+// Share health checks and reuse the pool: mysql2 replaces broken connections.
+// Recreating a pool on every retry leaves the previous pool's connections open.
+const connectDb = () => {
+    if (!connecting) {
+        connecting = connectDbAttempt().finally(() => { connecting = null; });
+    }
+    return connecting;
+};
 exports.connectDb = connectDb;
 const isDbConnected = () => connected && !!pool;
 exports.isDbConnected = isDbConnected;
+// Routes reject requests while disconnected, so request-level retries alone
+// cannot recover after a failed reconnect or a DB-less development startup.
+const startDbReconnectScheduler = () => {
+    if (reconnectTimer)
+        return;
+    reconnectTimer = setInterval(() => {
+        if (!(0, exports.isDbConnected)())
+            void (0, exports.connectDb)().catch(() => { });
+    }, 10000);
+    reconnectTimer.unref();
+};
+exports.startDbReconnectScheduler = startDbReconnectScheduler;
 const shouldReconnect = (err) => {
     const code = err?.code || err?.errno || '';
     const message = String(err?.message || '');

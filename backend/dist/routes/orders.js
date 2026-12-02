@@ -12,10 +12,12 @@ const orderPricing_1 = require("../lib/orderPricing");
 const userAddress_1 = require("../lib/userAddress");
 const deliveryService_1 = require("../lib/deliveryService");
 const orderVisibility_1 = require("../lib/orderVisibility");
+const adminOrderFilters_1 = require("../lib/adminOrderFilters");
 const checkoutValidation_1 = require("../lib/checkoutValidation");
 const rateLimit_1 = require("../middleware/rateLimit");
 const inventory_1 = require("../lib/inventory");
 const adminAudit_1 = require("../lib/adminAudit");
+const cartFollowups_1 = require("../lib/cartFollowups");
 const payments_1 = require("./payments");
 const purchaseTracking_1 = require("../lib/purchaseTracking");
 const router = (0, express_1.Router)();
@@ -116,38 +118,23 @@ router.get('/', auth_1.auth, auth_1.adminOnly, async (req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        (0, payments_1.triggerRecentRazorpayReconciliation)(25);
-        const search = getSearchTerm(req.query.search);
-        const params = [];
-        const searchSql = search
-            ? `AND (
-          CAST(id AS CHAR) LIKE ?
-          OR LOWER(COALESCE(customer_name, '')) LIKE ?
-          OR LOWER(COALESCE(customer_email, '')) LIKE ?
-          OR LOWER(COALESCE(tracking_id, '')) LIKE ?
-          OR LOWER(COALESCE(payment_method, '')) LIKE ?
-          OR LOWER(CAST(shipping_address AS CHAR)) LIKE ?
-          OR LOWER(CAST(billing_address AS CHAR)) LIKE ?
-          OR LOWER(CAST(items AS CHAR)) LIKE ?
-        )`
-            : '';
-        if (search)
-            params.push(...Array(8).fill(likeSearch(search)));
+        (0, payments_1.triggerRecentGatewayReconciliation)(25);
+        const filter = (0, adminOrderFilters_1.adminOrderFilterSql)(req.query);
         const rows = await (0, db_1.dbQuery)(`SELECT * FROM orders
        WHERE ${(0, orderVisibility_1.merchantOrderWhereSql)('orders')}
-       ${searchSql}
-       ORDER BY created_at DESC`, params);
+       ${filter.sql}
+       ORDER BY created_at DESC`, filter.params);
         res.json(rows.map(mapOrderRow));
     }
     catch (err) {
-        res.status(500).json({ message: err.message });
+        res.status(Number(err.status) || 500).json({ message: err.message });
     }
 });
 router.get('/admin/pending-payments', auth_1.auth, auth_1.adminOnly, async (req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        (0, payments_1.triggerRecentRazorpayReconciliation)(50);
+        (0, payments_1.triggerRecentGatewayReconciliation)(50);
         const search = getSearchTerm(req.query.search);
         const params = [];
         const searchSql = search
@@ -439,7 +426,7 @@ router.post('/', codOrderLimiter, auth_1.optionalAuth, async (req, res) => {
         const wantsCod = /^cod$/i.test(paymentMethod) || /cash\s*on\s*delivery/i.test(paymentMethod);
         if (!wantsCod) {
             return res.status(400).json({
-                message: 'Online orders must be created through Razorpay verification routes.',
+                message: 'Online orders must be created through Cashfree checkout.',
             });
         }
         let codAmount = 0;
@@ -526,6 +513,7 @@ router.post('/', codOrderLimiter, auth_1.optionalAuth, async (req, res) => {
             await (0, db_1.dbExecute)('UPDATE orders SET status = ?, status_history = ?, updated_at = NOW() WHERE id = ?', ['cancelled', JSON.stringify([...statusHistory, { status: 'cancelled', date: new Date().toISOString(), note: 'Inventory reservation failed' }]), orderId]).catch(() => { });
             throw err;
         }
+        await (0, cartFollowups_1.cancelCartRemindersForOrder)(customerEmail).catch(() => { });
         if (couponDetails?.code) {
             await (0, orderPricing_1.markCouponUsed)(couponDetails.code);
         }
@@ -569,22 +557,22 @@ router.post('/', codOrderLimiter, auth_1.optionalAuth, async (req, res) => {
         res.status(500).json({ message: err.message });
     }
 });
-router.get('/admin/invoices', auth_1.auth, auth_1.adminOnly, async (_req, res) => {
+router.get('/admin/invoices', auth_1.auth, auth_1.adminOnly, async (req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
         res.setHeader('Cache-Control', 'private, no-store');
-        res.json(await (0, orderInvoiceExport_1.getOrderInvoiceManifest)());
+        res.json(await (0, orderInvoiceExport_1.getOrderInvoiceManifest)(req.query));
     }
     catch (err) {
-        res.status(500).json({ message: err.message || 'Failed to list invoices' });
+        res.status(Number(err.status) || 500).json({ message: err.message || 'Failed to list invoices' });
     }
 });
-router.get('/admin/invoices.zip', auth_1.auth, auth_1.adminOnly, async (_req, res) => {
+router.get('/admin/invoices.zip', auth_1.auth, auth_1.adminOnly, async (req, res) => {
     try {
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
-        await (0, orderInvoiceExport_1.streamAllOrderInvoices)(res);
+        await (0, orderInvoiceExport_1.streamAllOrderInvoices)(res, req.query);
     }
     catch (err) {
         if (res.headersSent) {
@@ -625,6 +613,9 @@ router.put('/:id/status', auth_1.auth, auth_1.adminOnly, async (req, res) => {
         const { status, note, shippingService, trackingId } = req.body;
         if (!(0, db_1.isDbConnected)())
             return res.status(503).json({ message: 'Database unavailable' });
+        if (shippingService != null && typeof shippingService !== 'string') {
+            return res.status(400).json({ message: 'Shipping service must be a courier name.' });
+        }
         const rows = await (0, db_1.dbQuery)(`SELECT * FROM orders
        WHERE id = ?
          AND ${(0, orderVisibility_1.merchantOrderWhereSql)('orders')}
@@ -632,19 +623,28 @@ router.put('/:id/status', auth_1.auth, auth_1.adminOnly, async (req, res) => {
         const row = rows[0];
         if (!row)
             return res.status(404).json({ message: 'Order not found' });
-        const history = (0, dbHelpers_1.parseJson)(row.status_history, []);
         const nextStatus = status || row.status;
-        const nextShippingService = (shippingService !== undefined ? shippingService : row.shipping_service) ?? null;
-        let nextTrackingId = undefined;
-        if (trackingId !== undefined) {
-            const cleaned = String(trackingId).trim();
-            if (!cleaned) {
-                nextTrackingId = null;
+        let nextShippingService;
+        if (shippingService !== undefined) {
+            nextShippingService = shippingService?.trim() || null;
+            const [column] = await (0, db_1.dbQuery)("SHOW COLUMNS FROM orders WHERE Field = 'shipping_service'");
+            if (!column) {
+                return res.status(409).json({ message: 'Apply the orders schema migration before saving a shipping service.' });
             }
-            else {
-                nextTrackingId = cleaned;
+            if (nextShippingService && /^enum\(/i.test(column.Type)) {
+                const requestedCourier = nextShippingService.toLowerCase();
+                const courier = Array.from(column.Type.matchAll(/'([^']*)'/g), ([, name]) => name)
+                    .find((name) => name.toLowerCase() === requestedCourier);
+                if (!courier) {
+                    const message = requestedCourier === 'blue dart'
+                        ? 'Apply the Blue Dart shipping service migration to the order database, then save again.'
+                        : `The order database does not support ${nextShippingService} as a shipping service.`;
+                    return res.status(409).json({ message });
+                }
+                nextShippingService = courier;
             }
         }
+        const nextTrackingId = trackingId === undefined ? undefined : String(trackingId ?? '').trim() || null;
         if (nextTrackingId) {
             const duplicateRows = await (0, db_1.dbQuery)('SELECT id FROM orders WHERE LOWER(tracking_id) = LOWER(?) AND id <> ? LIMIT 1', [nextTrackingId, req.params.id]);
             if (duplicateRows[0]) {
@@ -653,37 +653,27 @@ router.put('/:id/status', auth_1.auth, auth_1.adminOnly, async (req, res) => {
         }
         const trackingChanged = nextTrackingId !== undefined && (row.tracking_id ?? null) !== nextTrackingId;
         const statusChanged = nextStatus !== row.status;
+        const fields = ['updated_at = NOW()'];
+        const values = [];
+        if (status) {
+            fields.push('status = ?');
+            values.push(nextStatus);
+        }
+        if (nextTrackingId !== undefined) {
+            fields.push('tracking_id = ?');
+            values.push(nextTrackingId);
+        }
+        if (nextShippingService !== undefined) {
+            fields.push('shipping_service = ?');
+            values.push(nextShippingService);
+        }
         if (statusChanged || trackingChanged) {
+            const history = (0, dbHelpers_1.parseJson)(row.status_history, []);
             history.push({ status: nextStatus, date: new Date().toISOString(), note });
+            fields.push('status_history = ?');
+            values.push(JSON.stringify(history));
         }
-        const updateWithShippingService = async () => {
-            if (nextTrackingId === undefined) {
-                await (0, db_1.dbExecute)('UPDATE orders SET status = ?, shipping_service = ?, status_history = ?, updated_at = NOW() WHERE id = ?', [nextStatus, nextShippingService, JSON.stringify(history), req.params.id]);
-            }
-            else {
-                await (0, db_1.dbExecute)('UPDATE orders SET status = ?, tracking_id = ?, shipping_service = ?, status_history = ?, updated_at = NOW() WHERE id = ?', [nextStatus, nextTrackingId, nextShippingService, JSON.stringify(history), req.params.id]);
-            }
-        };
-        const updateWithoutShippingService = async () => {
-            if (nextTrackingId === undefined) {
-                await (0, db_1.dbExecute)('UPDATE orders SET status = ?, status_history = ?, updated_at = NOW() WHERE id = ?', [nextStatus, JSON.stringify(history), req.params.id]);
-            }
-            else {
-                await (0, db_1.dbExecute)('UPDATE orders SET status = ?, tracking_id = ?, status_history = ?, updated_at = NOW() WHERE id = ?', [nextStatus, nextTrackingId, JSON.stringify(history), req.params.id]);
-            }
-        };
-        try {
-            await updateWithShippingService();
-        }
-        catch (err) {
-            const message = String(err?.message || '');
-            if (message.includes("Unknown column 'shipping_service'")) {
-                await updateWithoutShippingService();
-            }
-            else {
-                throw err;
-            }
-        }
+        await (0, db_1.dbExecute)(`UPDATE orders SET ${fields.join(', ')} WHERE id = ?`, [...values, req.params.id]);
         if (statusChanged) {
             const orderItems = (0, dbHelpers_1.parseJson)(row.items, []);
             if (nextStatus === 'cancelled') {

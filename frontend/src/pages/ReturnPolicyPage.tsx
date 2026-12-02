@@ -66,10 +66,10 @@ const ReturnPolicyPage = () => (
             <h2 className="font-cinzel text-xl font-bold text-foreground mb-6">How to Return</h2>
             <div className="space-y-6">
               {[
-                { step: '1', title: 'Initiate Return', desc: 'Go to My Orders → select the order → click "Return Item" and choose a reason.' },
-                { step: '2', title: 'Schedule Pickup', desc: 'Choose a convenient date. Our courier partner will pick up the item from your address.' },
-                { step: '3', title: 'Quality Check', desc: 'Once received, our team inspects the product within 2 business days.' },
-                { step: '4', title: 'Refund Processed', desc: 'Approved returns are refunded to your original payment method within 5-7 business days.' },
+                { step: '1', title: 'Contact Support', desc: 'Share your order details, the item you want to return and the reason for your request.' },
+                { step: '2', title: 'Check Eligibility', desc: 'Support will confirm the current policy requirements for the product and its condition.' },
+                { step: '3', title: 'Follow the Next Steps', desc: 'Keep the item and its original packaging until support explains how to proceed.' },
+                { step: '4', title: 'Refund Processing', desc: 'For an approved return, the published policy states that a refund is processed to the original payment method within 5-7 business days.' },
               ].map(s => (
                 <div key={s.step} className="flex gap-4">
                   <div className="w-8 h-8 rounded-full bg-gold-gradient flex items-center justify-center text-maroon-dark font-bold text-sm shrink-0">{s.step}</div>
@@ -88,7 +88,7 @@ const ReturnPolicyPage = () => (
             <AlertTriangle size={20} className="text-saffron shrink-0 mt-0.5" />
             <div>
               <p className="text-sm font-semibold text-foreground mb-1">Important Note</p>
-              <p className="text-muted-foreground text-sm">For damaged or wrong products, please contact us within 48 hours of delivery with photos. We'll arrange an immediate replacement or full refund — no return shipping needed.</p>
+              <p className="text-muted-foreground text-sm">For a damaged or incorrect product, contact support within 48 hours of delivery and include your order details and photos. Support will confirm the applicable policy and next steps.</p>
             </div>
           </div>
         </ScrollReveal>

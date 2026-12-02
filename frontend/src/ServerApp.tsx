@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Helmet } from 'react-helmet-async';
 import { Route, Routes } from 'react-router-dom';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { DEFAULT_IMAGE, SITE_URL } from '@/lib/seo';
+import { DEFAULT_IMAGE, SITE_NAME } from '@/lib/seo';
 import { useSettingsStore } from '@/store/settingsStore';
 import Home from '@/pages/Home';
 import CategoriesPage from '@/pages/CategoriesPage';
@@ -39,17 +39,9 @@ const ServerApp = () => {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Helmet>
-          <meta name="author" content={settings.storeName || 'Brajmart'} />
+          <meta name="author" content={settings.storeName || SITE_NAME} />
           <meta property="og:image" content={brandImage} />
           <meta name="twitter:image" content={brandImage} />
-          <script type="application/ld+json">{JSON.stringify({
-            '@context': 'https://schema.org',
-            '@type': 'Organization',
-            '@id': `${SITE_URL}/#organization`,
-            name: settings.storeName || 'Brajmart',
-            url: SITE_URL,
-            logo: brandImage,
-          })}</script>
         </Helmet>
         <Toaster />
         <Sonner />

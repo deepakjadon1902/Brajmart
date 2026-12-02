@@ -3,6 +3,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.hasPrasadamItems = exports.isPrasadamItem = exports.priceAndValidateOrderItems = exports.applyCouponToTotals = exports.markCouponUsed = exports.computeTotals = exports.getCheckoutSettings = void 0;
 const db_1 = require("./db");
 const dbHelpers_1 = require("./dbHelpers");
+const productTax_1 = require("./productTax");
+const productSelection_1 = require("./productSelection");
+const shippingFee_1 = require("./shippingFee");
 const asInt = (value) => {
     const n = typeof value === 'number' ? value : Number(value);
     if (!Number.isFinite(n))
@@ -10,18 +13,12 @@ const asInt = (value) => {
     const i = Math.floor(n);
     return i;
 };
-const asMoney = (value) => {
-    const n = typeof value === 'number' ? value : Number(value);
-    if (!Number.isFinite(n))
-        return null;
-    return n;
-};
 const getCheckoutSettings = async () => {
     const rows = await (0, db_1.dbQuery)('SELECT free_shipping_threshold, shipping_fee, packaging_rate, tax_rate, min_order_amount, max_order_quantity, cod_enabled, cod_fee FROM settings LIMIT 1');
     const row = rows?.[0] || {};
     return {
         freeShippingThreshold: Number(row.free_shipping_threshold ?? 299) || 299,
-        shippingFee: Number(row.shipping_fee ?? 49) || 49,
+        shippingFee: (0, shippingFee_1.getShippingFee)(row.shipping_fee),
         // tax_rate remains the rollout-compatible source while older backend instances exist.
         packagingRate: Number(row.tax_rate ?? row.packaging_rate ?? 0) || 0,
         minOrderAmount: Number(row.min_order_amount ?? 0) || 0,
@@ -68,11 +65,12 @@ const couponDateTime = (value) => {
         return null;
     return `${match[1]} ${match[2]}:${match[3] || '00'}`;
 };
-const markCouponUsed = async (rawCode) => {
+const markCouponUsed = async (rawCode, connection) => {
     const code = normalizeCouponCode(rawCode);
     if (!code)
         return false;
-    const result = await (0, db_1.dbExecute)('UPDATE coupons SET used_count = used_count + 1, updated_at = NOW() WHERE code = ? AND (usage_limit IS NULL OR used_count < usage_limit)', [code]);
+    const sql = 'UPDATE coupons SET used_count = used_count + 1, updated_at = NOW() WHERE code = ? AND (usage_limit IS NULL OR used_count < usage_limit)';
+    const result = connection ? (await connection.execute(sql, [code]))[0] : await (0, db_1.dbExecute)(sql, [code]);
     return Number(result?.affectedRows || 0) > 0;
 };
 exports.markCouponUsed = markCouponUsed;
@@ -134,9 +132,13 @@ const applyCouponToTotals = async (rawCode, items, totals) => {
     const maxDiscount = Number(coupon.max_discount || 0);
     if (maxDiscount > 0)
         productDiscount = Math.min(productDiscount, maxDiscount);
+    productDiscount = Math.min(productDiscount, eligibleSubtotal);
     const freeShipping = Boolean(Number(coupon.free_shipping)) ? totals.shipping : 0;
     const freePackaging = Boolean(Number(coupon.free_packaging)) ? totals.packaging : 0;
     const discountAmount = Math.min(totals.total, productDiscount + freeShipping + freePackaging);
+    // Save coupon eligibility with the order; later edits to a coupon must not
+    // move its discount between products with different GST rates.
+    const itemDiscounts = (0, productTax_1.allocatePaise)(Math.round(productDiscount * 100), items.map((item) => eligibleItems.includes(item) ? Math.round(item.price * 100) * item.quantity : 0));
     const nextTotals = {
         ...totals,
         couponDiscount: discountAmount,
@@ -156,6 +158,7 @@ const applyCouponToTotals = async (rawCode, items, totals) => {
             code,
             discountAmount,
             productDiscount,
+            itemDiscounts,
             freeShipping,
             freePackaging,
             description: description || 'Coupon benefit applied',
@@ -176,11 +179,12 @@ const priceAndValidateOrderItems = async (items) => {
     // De-duplicate ids for query.
     const uniqueIds = Array.from(new Set(ids));
     const placeholders = uniqueIds.map(() => '?').join(',');
-    const rows = await (0, db_1.dbQuery)(`SELECT id, sku, name, slug, price, image, category, category_id, in_stock, stock_quantity, reserved_quantity
+    const rows = await (0, db_1.dbQuery)(`SELECT id, sku, products.*
      FROM products
      WHERE id IN (${placeholders}) AND archived_at IS NULL`, uniqueIds);
     const byId = new Map((rows || []).map((r) => [String(r.id), r]));
     const pricedItems = [];
+    const requestedByProduct = new Map();
     let subtotal = 0;
     for (const raw of list) {
         const rawId = raw.productId ?? raw.id ?? raw._id;
@@ -193,24 +197,32 @@ const priceAndValidateOrderItems = async (items) => {
         const quantity = asInt(raw.quantity ?? 1);
         if (!quantity || quantity <= 0)
             return { ok: false, message: `Invalid quantity for ${product.name}` };
-        const price = asMoney(product.price);
-        if (price === null || price <= 0)
-            return { ok: false, message: `${product.name} has an invalid price. Please contact support.` };
+        const selection = (0, productSelection_1.resolveProductSelection)(product, {
+            selectedSize: raw.selectedSize,
+            selectedPieces: raw.selectedPieces,
+            selectedAttributes: raw.selectedAttributes || raw.selections,
+        });
+        if (!selection.ok)
+            return { ok: false, message: `${product.name}: ${selection.message}` };
+        const price = selection.price;
         const inStock = (0, dbHelpers_1.boolFromDb)(product.in_stock);
         if (!inStock)
             return { ok: false, message: `${product.name} is out of stock` };
+        const requestedQuantity = (requestedByProduct.get(productId) || 0) + quantity;
+        requestedByProduct.set(productId, requestedQuantity);
         if (product.stock_quantity !== null && product.stock_quantity !== undefined) {
             const stockQuantity = asInt(product.stock_quantity);
             const reservedQuantity = asInt(product.reserved_quantity ?? 0) || 0;
             const availableStock = Math.max(0, (stockQuantity || 0) - reservedQuantity);
-            if (availableStock < quantity) {
+            if (availableStock < requestedQuantity) {
                 return { ok: false, message: `Only ${availableStock} available for ${product.name}` };
             }
         }
         subtotal += quantity * price;
         pricedItems.push({
+            ...(0, productTax_1.productTaxFromRow)(product),
             productId,
-            sku: String(product.sku || '').trim(),
+            sku: selection.sku,
             slug: String(product.slug || ''),
             name: String(product.name || ''),
             image: String(product.image || ''),
@@ -218,9 +230,9 @@ const priceAndValidateOrderItems = async (items) => {
             categoryId: product.category_id == null ? null : Number(product.category_id),
             quantity,
             price,
-            selectedSize: raw.selectedSize,
-            selectedPieces: raw.selectedPieces,
-            selectedAttributes: raw.selectedAttributes,
+            selectedSize: selection.selectedSize,
+            selectedPieces: selection.selectedPieces,
+            selectedAttributes: selection.selectedAttributes,
             selections: raw.selections,
         });
     }

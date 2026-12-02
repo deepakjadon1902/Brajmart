@@ -41,12 +41,23 @@ export const buildGooglePurchaseParams = (order: any) => {
   const source = parseJson<any[]>(order.items, []);
   if (!Array.isArray(source) || !source.length || source.length > 200
     || source.some((item) => !item || typeof item !== 'object' || Array.isArray(item))) return null;
-  const items = source.map((item) => ({
-    item_id: orderItemId(item),
-    item_name: clean(item.name || item.product?.name).slice(0, 100),
-    quantity: Number(item.quantity ?? 1),
-    price: Number(item.price),
-  }));
+  const items = source.map((item) => {
+    const category = clean(item.category || item.product?.category).slice(0, 100);
+    const selectedSize = clean(item.selectedSize).slice(0, 64);
+    const selectedPieces = clean(item.selectedPieces).slice(0, 32);
+    const piecesVariant = selectedPieces
+      ? (/^\d+$/.test(selectedPieces) ? `${selectedPieces} pieces` : selectedPieces)
+      : '';
+    const variant = [selectedSize, piecesVariant].filter(Boolean).join(' / ').slice(0, 128);
+    return {
+      item_id: orderItemId(item),
+      item_name: clean(item.name || item.product?.name).slice(0, 100),
+      ...(category ? { item_category: category } : {}),
+      ...(variant ? { item_variant: variant } : {}),
+      quantity: Number(item.quantity ?? 1),
+      price: Number(item.price),
+    };
+  });
   if (items.some((item) => !item.item_id || !Number.isSafeInteger(item.quantity) || item.quantity <= 0 || !Number.isFinite(item.price) || item.price < 0)) return null;
   const subtotal = items.reduce((sum, item) => sum + Math.round(item.price * 100) * item.quantity, 0);
   const coupon = parseJson<any>(order.coupon_details, {}) || {};

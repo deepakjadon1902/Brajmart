@@ -5,8 +5,7 @@
   "type": "module",
   "allowScripts": {
     "@swc/core@1.13.2": true,
-    "esbuild@0.21.5": true,
-    "sharp@0.34.5": true
+    "esbuild@0.21.5": true
   },
   "scripts": {
     "dev": "vite",
@@ -21,8 +20,13 @@
     "test:payments": "playwright test --config playwright.payments.config.ts",
     "audit:meta-sdk": "node scripts/probe-meta-public.cjs",
     "verify:performance-budgets": "node scripts/phase7-budgets.mjs",
+    "audit:phase9-performance": "node scripts/audit-phase9-performance.mjs",
+    "audit:phase10": "node scripts/audit-phase10-final.mjs",
     "verify:vercel-routing": "node scripts/verify-vercel-routing.mjs",
     "verify:seo": "node scripts/verify-seo.mjs",
+    "audit:structured-data": "node scripts/audit-structured-data-phase7.mjs",
+    "generate:merchant-feed": "node scripts/generate-merchant-feed.mjs",
+    "validate:merchant-feed": "node scripts/validate-merchant-feed.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -58,8 +62,6 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "date-fns": "^3.6.0",
-    "embla-carousel-autoplay": "^8.6.0",
     "embla-carousel-react": "^8.6.0",
     "fflate": "^0.8.3",
     "framer-motion": "^11.0.0",
@@ -75,7 +77,6 @@
     "react-resizable-panels": "^2.1.9",
     "react-router-dom": "^6.30.1",
     "recharts": "^2.15.4",
-    "sharp": "^0.34.5",
     "sonner": "^1.7.4",
     "tailwind-merge": "^2.6.0",
     "tailwindcss-animate": "^1.0.7",

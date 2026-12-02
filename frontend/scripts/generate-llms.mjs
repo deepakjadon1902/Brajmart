@@ -157,9 +157,9 @@ const freshnessNote = data.live
   ? `Generated from public catalog API on ${data.generatedAt}.`
   : `Generated with limited fallback data on ${data.generatedAt}; production builds should use a live public catalog API.`;
 
-const content = `# Brajmart
+const content = `# BrajMart
 
-Brajmart is an online devotional commerce website for authentic Vrindavan and Braj-inspired products, including prasadam, tulsi malas, puja items, spiritual books, deity shringar, accessories, groceries, and Braj Yatra-related items.
+BrajMart is an online store based in Vrindavan, India. Its catalog includes prasadam, Tulsi malas, puja items, spiritual books, deity shringar, accessories, clothing, groceries, and other products. Product-specific information is available on each listing.
 
 Canonical site: ${SITE_URL}
 
@@ -169,7 +169,7 @@ Canonical site: ${SITE_URL}
 - [Products](${absolute('/products')})
 - [Categories](${absolute('/categories')})
 - [Blog](${absolute('/blog')})
-- [About Brajmart](${absolute('/about')})
+- [About BrajMart](${absolute('/about')})
 - [Contact](${absolute('/contact')})
 - [Help Center](${absolute('/help-center')})
 - [Customer Service](${absolute('/customer-service')})

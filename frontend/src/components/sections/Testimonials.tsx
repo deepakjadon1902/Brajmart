@@ -2,13 +2,6 @@ import { ScrollReveal } from '../ui/ScrollReveal';
 import { Star } from 'lucide-react';
 import { testimonials } from '@/data/mockData';
 
-const stats = [
-  { label: 'Happy Devotees', value: '1,000+' },
-  { label: 'Average Rating', value: '4.8★' },
-  { label: 'Orders Delivered', value: '5,000+' },
-  { label: 'Products', value: '300+' },
-];
-
 const Testimonials = () => {
   if (!testimonials || testimonials.length === 0) return null;
   return (
@@ -21,23 +14,11 @@ const Testimonials = () => {
           <span className="h-px w-12 bg-gold/40" />
         </div>
         <h2 className="font-cinzel text-2xl md:text-3xl font-bold text-maroon text-center mb-2">
-          What Our Customers Say
+          Customer reviews
         </h2>
         <p className="text-center text-muted-foreground text-sm mb-8">
-          Here's why thousands of devotees choose BrajMart
+          Reviews are shown here when customer submissions are available.
         </p>
-      </ScrollReveal>
-
-      {/* Stats */}
-      <ScrollReveal>
-        <div className="flex flex-wrap justify-center gap-6 md:gap-10 mb-12">
-          {stats.map((s) => (
-            <div key={s.label} className="text-center">
-              <span className="block text-xl font-bold text-saffron">{s.value}</span>
-              <span className="text-xs text-muted-foreground">{s.label}</span>
-            </div>
-          ))}
-        </div>
       </ScrollReveal>
 
       {/* Reviews grid */}

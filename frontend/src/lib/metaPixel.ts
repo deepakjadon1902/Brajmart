@@ -1,6 +1,7 @@
 import { Product } from '@/types/product';
 import { getApiBase } from './api';
-import { publishGoogleCommerceIntent } from './googleCommerce';
+import { hasCookieConsent } from './cookieConsent';
+import { publishGoogleCommerceIntent, type GoogleCommerceItem } from './googleCommerce';
 
 type MetaPixelEvent =
   | 'PageView'
@@ -38,14 +39,15 @@ type MetaPixelOptions = {
   eventId?: string;
   eventSourceUrl?: string;
   userData?: MetaPixelUserData;
+  ecommerceItems?: GoogleCommerceItem[];
+  ecommerceValue?: number;
+  googlePaymentType?: string;
 };
 
 export type MetaAttributionContext = {
+  marketingConsent: boolean;
   clientUserAgent?: string;
   eventSourceUrl?: string;
-  externalId?: string;
-  fbc?: string;
-  fbp?: string;
 };
 
 declare global {
@@ -57,6 +59,13 @@ declare global {
 
 const DEFAULT_CURRENCY = 'INR';
 const META_PIXEL_ID = '1824114108557446';
+const SENSITIVE_META_FIELDS = new Set([
+  'address', 'billing_address', 'client_ip', 'client_ip_address', 'client_user_agent',
+  'customer', 'customer_email', 'customer_name', 'customer_phone', 'email', 'external_id',
+  'fbc', 'fbp', 'first_name', 'full_name', 'last_name', 'name', 'payment_id',
+  'payment_method', 'payment_token', 'payment_type', 'phone', 'phone_number', 'postal_code',
+  'query', 'shipping_address', 'search_string', 'user_agent', 'user_id', 'zip',
+]);
 const BROWSER_EVENTS = new Set<MetaPixelEvent>([
   'PageView', 'ViewContent', 'Search', 'Contact', 'AddPaymentInfo',
   'AddToCart', 'AddToWishlist', 'InitiateCheckout', 'Lead',
@@ -67,11 +76,9 @@ const BROWSER_FALLBACK_EVENTS = new Set<MetaPixelEvent>([
   'AddPaymentInfo',
 ]);
 
-const readCookie = (name: string) => {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.match(new RegExp(`(?:^|; )${name.replace(/[.$?*|{}()[\]\\/+^]/g, '\\$&')}=([^;]*)`));
-  try { return match ? decodeURIComponent(match[1]) : ''; }
-  catch { return ''; }
+const getEventSourceUrl = () => {
+  if (typeof window === 'undefined') return undefined;
+  return `${window.location.origin}${window.location.pathname}`;
 };
 
 export const toPositiveMetaValue = (value: unknown): number | undefined => {
@@ -81,7 +88,14 @@ export const toPositiveMetaValue = (value: unknown): number | undefined => {
 };
 
 const normalizeMetaPixelParams = (params: MetaPixelParams): MetaPixelParams => {
-  const normalized = { ...params };
+  const cleanValue = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(cleanValue);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !SENSITIVE_META_FIELDS.has(key.toLowerCase()))
+      .map(([key, nested]) => [key, cleanValue(nested)]));
+  };
+  const normalized = cleanValue(params) as MetaPixelParams;
 
   if ('value' in normalized) {
     const value = toPositiveMetaValue(normalized.value);
@@ -102,26 +116,19 @@ export const createMetaEventId = (eventName: MetaPixelEvent) => {
   return `brajmart.${eventName}.${random}`;
 };
 
-export const getMetaAttributionContext = (externalId?: string): MetaAttributionContext => {
-  if (typeof window === 'undefined') return {};
+export const getMetaAttributionContext = (): MetaAttributionContext => {
+  const marketingConsent = typeof window !== 'undefined' && hasCookieConsent();
   return {
-    clientUserAgent: window.navigator?.userAgent || undefined,
-    eventSourceUrl: window.location.href,
-    externalId: externalId || undefined,
-    fbp: readCookie('_fbp') || undefined,
-    fbc: readCookie('_fbc') || undefined,
+    marketingConsent,
+    ...(marketingConsent ? {
+      clientUserAgent: window.navigator?.userAgent || undefined,
+      eventSourceUrl: getEventSourceUrl(),
+    } : {}),
   };
 };
 
 const sendMetaConversionEvent = (eventName: MetaPixelEvent, eventId: string, params: MetaPixelParams, options: MetaPixelOptions) => {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;
-
-  const userData = {
-    ...(options.userData || {}),
-    fbp: readCookie('_fbp') || undefined,
-    fbc: readCookie('_fbc') || undefined,
-    clientUserAgent: window.navigator?.userAgent || undefined,
-  };
 
   try {
     void fetch(`${getApiBase()}/meta/conversions`, {
@@ -130,8 +137,9 @@ const sendMetaConversionEvent = (eventName: MetaPixelEvent, eventId: string, par
       body: JSON.stringify({
         eventName,
         eventId,
-        eventSourceUrl: options.eventSourceUrl || window.location.href,
-        userData,
+        marketingConsent: true,
+        eventSourceUrl: options.eventSourceUrl || getEventSourceUrl(),
+        userData: { clientUserAgent: window.navigator?.userAgent || '' },
         customData: {
           currency: DEFAULT_CURRENCY,
           ...params,
@@ -156,7 +164,7 @@ const sendBrowserMetaPixelFallback = (eventName: MetaPixelEvent, eventId: string
   const searchParams = new URLSearchParams({
     id: META_PIXEL_ID,
     ev: eventName,
-    dl: window.location.href,
+    dl: getEventSourceUrl() || '',
     if: 'false',
     ts: String(Date.now()),
   });
@@ -170,9 +178,6 @@ const sendBrowserMetaPixelFallback = (eventName: MetaPixelEvent, eventId: string
   appendMetaPixelParam(searchParams, 'cd[contents]', params.contents);
   appendMetaPixelParam(searchParams, 'cd[num_items]', params.num_items);
   appendMetaPixelParam(searchParams, 'cd[order_id]', params.order_id);
-  appendMetaPixelParam(searchParams, 'cd[payment_id]', params.payment_id);
-  appendMetaPixelParam(searchParams, 'cd[payment_method]', params.payment_method);
-  appendMetaPixelParam(searchParams, 'cd[payment_type]', params.payment_type);
 
   const pixel = document.createElement('img');
   pixel.width = 1;
@@ -185,23 +190,34 @@ const sendBrowserMetaPixelFallback = (eventName: MetaPixelEvent, eventId: string
 };
 
 export const trackMetaPixelEvent = (eventName: MetaPixelEvent, params: MetaPixelParams = {}, options: MetaPixelOptions = {}) => {
-  if (typeof window === 'undefined' || !BROWSER_EVENTS.has(eventName)) return '';
+  if (typeof window === 'undefined' || window.location.pathname === '/search' || !BROWSER_EVENTS.has(eventName) || !hasCookieConsent()) return '';
 
   const eventId = options.eventId || createMetaEventId(eventName);
-  const normalizedParams = {
+  const normalizedParams: MetaPixelParams = {
     currency: DEFAULT_CURRENCY,
     ...normalizeMetaPixelParams(params),
   };
+  if (eventName === 'Search') delete normalizedParams.search_string;
+  const safeUserData = options.userData ? { ...options.userData } : undefined;
+  if (safeUserData) {
+    delete safeUserData.email;
+    delete safeUserData.phone;
+  }
+  const safeOptions = { ...options, userData: safeUserData };
 
   try {
-    publishGoogleCommerceIntent(eventName, normalizedParams, eventId);
+    const googleParams = typeof options.ecommerceValue === 'number'
+      ? { ...normalizedParams, value: options.ecommerceValue }
+      : normalizedParams;
+    if (options.googlePaymentType) googleParams.payment_type = options.googlePaymentType;
+    const googlePublished = publishGoogleCommerceIntent(eventName, googleParams, eventId, options.ecommerceItems);
+    if (!googlePublished) window.__brajmartLoadMarketing?.();
   } catch {
     // Another tag may replace dataLayer; keep the shopping action working.
   }
 
   let browserSent = false;
   try {
-    if (typeof window.fbq !== 'function') window.__brajmartLoadMarketing?.();
     if (typeof window.fbq === 'function') {
       window.fbq('track', eventName, normalizedParams, { eventID: eventId });
       browserSent = true;
@@ -213,7 +229,7 @@ export const trackMetaPixelEvent = (eventName: MetaPixelEvent, params: MetaPixel
   if (!browserSent) {
     sendBrowserMetaPixelFallback(eventName, eventId, normalizedParams);
   }
-  sendMetaConversionEvent(eventName, eventId, normalizedParams, options);
+  sendMetaConversionEvent(eventName, eventId, normalizedParams, safeOptions);
   return eventId;
 };
 

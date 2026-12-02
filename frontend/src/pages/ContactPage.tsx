@@ -1,13 +1,9 @@
-import * as React from "react";
-import { useState } from 'react';
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
 import { ScrollReveal } from '@/components/ui/ScrollReveal';
-import { MapPin, Phone, Mail, Clock, Send, MessageSquare } from 'lucide-react';
-import { useToast } from '@/hooks/use-toast';
+import { MapPin, Phone, Mail, Clock } from 'lucide-react';
 import SEO from '@/components/seo/SEO';
 import { breadcrumbSchema } from '@/lib/seo';
-import { trackMetaPixelEvent } from '@/lib/metaPixel';
 
 const contactInfo = [
   { icon: MapPin, title: 'Visit Us', lines: ['BrajMart EcomTech LLP', 'Keshav Kunj, Near ISKCON Temple, Raman Reti', 'Vrindavan, Mathura ', 'Uttar Pradesh — 281121, India'] },
@@ -17,24 +13,6 @@ const contactInfo = [
 ];
 
 const ContactPage = () => {
-  const { toast } = useToast();
-  const [form, setForm] = useState({ name: '', email: '', phone: '', subject: '', message: '' });
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    trackMetaPixelEvent('Contact', {
-      content_name: form.subject,
-      contact_type: 'contact_form',
-    }, {
-      userData: {
-        email: form.email,
-        phone: form.phone,
-      },
-    });
-    toast({ title: 'Message Sent! 🙏', description: 'We\'ll get back to you within 24 hours.' });
-    setForm({ name: '', email: '', phone: '', subject: '', message: '' });
-  };
-
   return (
     <div className="min-h-screen bg-background">
       <SEO
@@ -71,33 +49,30 @@ const ContactPage = () => {
                     <c.icon size={20} className="text-saffron" />
                   </div>
                   <h3 className="font-cinzel font-bold text-foreground mb-3">{c.title}</h3>
-                  {c.lines.map(l => <p key={l} className="text-muted-foreground text-sm">{l}</p>)}
+                  {c.lines.map((line) => {
+                    if (c.title === 'Call Us' && line.startsWith('+')) {
+                      return <a key={line} href={`tel:${line.replace(/[^\d+]/g, '')}`} className="block text-sm text-muted-foreground underline underline-offset-2 hover:text-saffron">{line}</a>;
+                    }
+                    if (c.title === 'Email Us') {
+                      const match = line.match(/^(.*?\s-\s)([^\s@]+@[^\s@]+\.[^\s@]+)$/);
+                      if (match) return <p key={line} className="text-muted-foreground text-sm">{match[1]}<a href={`mailto:${match[2]}`} className="underline underline-offset-2 hover:text-saffron">{match[2]}</a></p>;
+                    }
+                    return <p key={line} className="text-muted-foreground text-sm">{line}</p>;
+                  })}
                 </div>
               </ScrollReveal>
             ))}
           </div>
 
-          {/* Form */}
+          {/* Direct support links are used here because no contact-message endpoint exists. */}
           <ScrollReveal>
-            <div className="max-w-2xl mx-auto bg-card rounded-2xl border border-border p-8">
-              <div className="flex items-center gap-3 mb-6">
-                <MessageSquare size={24} className="text-saffron" />
-                <h2 className="font-cinzel text-xl font-bold text-foreground">Send Us a Message</h2>
+            <div className="mx-auto max-w-2xl rounded-2xl border border-border bg-card p-6 text-center sm:p-8">
+              <div className="flex items-center justify-center gap-3">
+                <Mail size={24} className="text-saffron" aria-hidden="true" />
+                <h2 className="font-cinzel text-xl font-bold text-foreground">Contact the right BrajMart team</h2>
               </div>
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <input value={form.name} onChange={e => setForm({...form, name: e.target.value})} required placeholder="Your Name" className="w-full px-4 py-3 rounded-xl border border-border bg-background text-foreground text-sm outline-none focus:border-gold transition-colors" />
-                  <input value={form.email} onChange={e => setForm({...form, email: e.target.value})} required type="email" placeholder="Email Address" className="w-full px-4 py-3 rounded-xl border border-border bg-background text-foreground text-sm outline-none focus:border-gold transition-colors" />
-                </div>
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <input value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} placeholder="Phone Number" className="w-full px-4 py-3 rounded-xl border border-border bg-background text-foreground text-sm outline-none focus:border-gold transition-colors" />
-                  <input value={form.subject} onChange={e => setForm({...form, subject: e.target.value})} required placeholder="Subject" className="w-full px-4 py-3 rounded-xl border border-border bg-background text-foreground text-sm outline-none focus:border-gold transition-colors" />
-                </div>
-                <textarea value={form.message} onChange={e => setForm({...form, message: e.target.value})} required rows={5} placeholder="Your message..." className="w-full px-4 py-3 rounded-xl border border-border bg-background text-foreground text-sm outline-none focus:border-gold transition-colors resize-none" />
-                <button type="submit" className="w-full py-3 rounded-xl bg-gold-gradient text-maroon-dark font-bold text-sm flex items-center justify-center gap-2 shimmer active:scale-[0.97] transition-transform">
-                  <Send size={16} /> Send Message
-                </button>
-              </form>
+              <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">Choose an email link above to open a draft in your email app. Your message is sent only when you send that draft.</p>
+              <a href="mailto:support@brajmart.com" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-lg bg-maroon px-5 text-sm font-bold text-white transition hover:bg-saffron focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">Email product support</a>
             </div>
           </ScrollReveal>
         </div>

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { SavedProductsReminder } from '@/components/cart/SavedProductsReminder';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -25,6 +25,7 @@ import ProductCarousel from '@/components/product/ProductCarousel';
 import { fetchCartRecommendations, validateCart, type CartValidationResponse, type PersistedProductInterestItem, type RecommendationItem } from '@/lib/api';
 import { useProductStore } from '@/store/productStore';
 import { getValidMrp, getValidSavings, isProductPurchasable } from '@/utils/productPresentation';
+import { googleCommerceValue, productToGoogleCommerceItem, publishGoogleCommerceEvent } from '@/lib/googleCommerce';
 
 const DEFAULT_FREE_SHIPPING_THRESHOLD = 299;
 
@@ -54,6 +55,9 @@ const CartPage = () => {
   const serverTotal = validation ? Number(validation.grandTotal || 0) : grandTotal;
   const serverSavings = validation ? Number(validation.discount || 0) : totalSavings();
   const [serverRecommendations, setServerRecommendations] = useState<RecommendationItem[]>([]);
+  const trackedCartView = useRef('');
+  const commerceItems = useMemo(() => items.map((item) => productToGoogleCommerceItem(item.product, item.quantity)), [items]);
+  const cartCommerceSignature = JSON.stringify(commerceItems);
   const recommendedProducts = useMemo(() => {
     if (serverRecommendations.length) return serverRecommendations.map((item) => item.product).filter(Boolean);
     const cartIds = new Set(items.map((item) => String(item.product.id).split('::')[0]));
@@ -118,6 +122,19 @@ const CartPage = () => {
     };
   }, [items, shippingFee, freeShippingThreshold]);
 
+  useEffect(() => {
+    if (!items.length || !validation || validating || validationError || hasUnavailableItems || hasValidationChanges) return;
+    const trackCartView = () => {
+      if (trackedCartView.current === cartCommerceSignature) return;
+      if (publishGoogleCommerceEvent('view_cart', { currency: 'INR', value: googleCommerceValue(commerceItems), items: commerceItems })) {
+        trackedCartView.current = cartCommerceSignature;
+      }
+    };
+    trackCartView();
+    window.addEventListener('brajmart:consent-updated', trackCartView);
+    return () => window.removeEventListener('brajmart:consent-updated', trackCartView);
+  }, [cartCommerceSignature, commerceItems, hasUnavailableItems, hasValidationChanges, items.length, validation, validationError, validating]);
+
   const applyCartUpdates = () => {
     if (!validation) return;
     reconcileValidatedItems(validation.items.map((item) => ({
@@ -148,7 +165,7 @@ const CartPage = () => {
               <ShoppingBag size={36} className="text-saffron" />
             </div>
             <h1 className="font-cinzel text-2xl font-bold text-foreground mb-2">Your Cart is Empty</h1>
-            <p className="text-muted-foreground text-sm mb-6">Add your favorite BrajMart products and checkout securely.</p>
+            <p className="text-muted-foreground text-sm mb-6">Add products, review your current total, and continue to checkout.</p>
             <Link to="/" className="inline-block rounded-lg bg-gold-gradient px-6 py-3 text-sm font-bold text-maroon-dark shadow-sm shimmer">
               Continue Shopping
             </Link>
@@ -170,14 +187,15 @@ const CartPage = () => {
               <ArrowLeft size={16} /> Continue shopping
             </Link>
             <h1 className="font-cinzel text-[1.65rem] font-bold leading-tight text-foreground sm:text-3xl">Shopping Cart</h1>
-            <p className="mt-1 text-sm text-muted-foreground">{itemCount} item{itemCount === 1 ? '' : 's'} in your cart, ready for secure checkout.</p>
+            <p className="mt-1 text-sm text-muted-foreground">{itemCount} item{itemCount === 1 ? '' : 's'} in your cart, ready to review at checkout.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-md border border-[#D8EAD9] bg-[#F4FBF4] px-3 py-2 text-xs font-semibold text-[#2E7D32]">
-              <ShieldCheck size={14} /> Secure checkout
+              <CreditCard size={14} /> Payment options at checkout
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-md border border-[#E7D8C7] bg-brand-raised px-3 py-2 text-xs font-semibold text-foreground">
-              <PackageCheck size={14} /> Verified items
+              <PackageCheck size={14} />
+              {validating ? 'Checking current catalog' : validationError ? 'Catalog check unavailable' : validation ? 'Current catalog checked' : 'Catalog check pending'}
             </span>
           </div>
         </div>
@@ -216,7 +234,7 @@ const CartPage = () => {
                   <h2 className="font-cinzel text-base font-bold text-foreground sm:text-lg">Cart Items</h2>
                   <p className="hidden text-sm text-muted-foreground sm:block">Review quantity, price, and product details before payment.</p>
                 </div>
-                <button type="button" onClick={clearCart} className="inline-flex h-8 min-h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                <button type="button" onClick={clearCart} className="inline-flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
                   <Trash2 size={13} aria-hidden="true" /> Clear Cart
                 </button>
               </div>
@@ -282,7 +300,7 @@ const CartPage = () => {
                                 <Plus size={14} />
                               </button>
                             </div>
-                            <button onClick={() => removeItem(item)} className="inline-flex min-h-7 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold text-destructive transition-colors hover:bg-destructive/10 sm:min-h-9 sm:gap-2 sm:px-3 sm:py-2 sm:text-sm">
+                            <button onClick={() => removeItem(item)} className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-semibold text-destructive transition-colors hover:bg-destructive/10 sm:min-h-9 sm:gap-2 sm:px-3 sm:py-2 sm:text-sm">
                               <Trash2 size={15} /> Remove
                             </button>
                           </div>
@@ -369,7 +387,7 @@ const CartPage = () => {
                     to="/checkout"
                     className="checkout-btn flex w-full items-center justify-center gap-2 rounded-lg bg-gold-gradient py-3.5 text-sm font-bold text-maroon-dark shadow-sm shimmer active:scale-[0.98] transition-transform"
                   >
-                    <CreditCard size={17} /> Proceed to Secure Checkout
+                    <CreditCard size={17} /> Continue to Checkout
                   </Link>
                 )}
                 <Link to="/" className="block text-center text-sm font-semibold text-saffron hover:underline">

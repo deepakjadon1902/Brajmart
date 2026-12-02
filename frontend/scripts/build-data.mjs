@@ -274,9 +274,36 @@ export const getBuildData = async ({ strict = isStrictSeoBuild() } = {}) => {
       fetchJson('/hero-slides', [], meta, { signal: catalogRequests.signal }).catch(() => []),
       fetchJson('/settings', {}, meta, { signal: catalogRequests.signal }).catch(() => ({})),
     ]);
+    const publishedBlogSummaries = Array.isArray(blogs) ? blogs : [];
+    const fullPublishedBlogs = await Promise.all(publishedBlogSummaries.map(async (post) => {
+      if (!post?.slug) throw new Error('A published blog record is missing its slug.');
+      const detail = await fetchJson(`/blogs/${encodeURIComponent(post.slug)}`, post, meta, { signal: catalogRequests.signal });
+      if (!String(detail?.content || '').trim()) {
+        throw new Error(`Published blog article "${String(post.title || post.slug).trim()}" has no body content in the public detail endpoint.`);
+      }
+      return { ...post, ...detail };
+    }));
+    const authoredEditorialArticles = JSON.parse(await fs.readFile(path.resolve(process.cwd(), 'src/data/editorialArticles.json'), 'utf8'));
+    if (!Array.isArray(authoredEditorialArticles)) throw new Error('The authored editorial article source must be an array.');
+    const publishedEditorialArticles = authoredEditorialArticles.filter((post) => post?.status === 'published');
+    const liveBlogSlugs = new Set(fullPublishedBlogs.map((post) => slugify(post.slug)));
+    const duplicateEditorial = publishedEditorialArticles.find((post) => liveBlogSlugs.has(slugify(post.slug)));
+    if (duplicateEditorial) {
+      throw new Error(`Authored editorial article slug conflicts with a published CMS article: ${slugify(duplicateEditorial.slug)}`);
+    }
+    blogs = [...publishedEditorialArticles, ...fullPublishedBlogs];
     meta.stage = 'catalog-validation';
     meta.validation = validateSeoCatalog({ products, categories, blogs });
-    products = products.map((product) => ({ ...product, id: String(product.id || product._id || '') }));
+    const normalizedProducts = products.map((product) => ({ ...product, id: String(product.id || product._id || '') }));
+    const skuCounts = new Map();
+    for (const product of normalizedProducts) {
+      const sku = String(product.sku || '').trim().toLowerCase();
+      if (sku) skuCounts.set(sku, (skuCounts.get(sku) || 0) + 1);
+    }
+    products = normalizedProducts.map((product) => {
+      const sku = String(product.sku || '').trim().toLowerCase();
+      return { ...product, skuIsUnique: Boolean(sku) && skuCounts.get(sku) === 1 };
+    });
     categories = Array.isArray(categories) ? categories.map((category) => ({
       ...category,
       id: String(category.id || category._id || ''),

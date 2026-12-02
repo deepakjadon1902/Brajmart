@@ -10,6 +10,7 @@ import { useAdminStore } from '@/store/adminStore';
 import SEO from '@/components/seo/SEO';
 import { breadcrumbSchema } from '@/lib/seo';
 import { getInitialData } from '@/lib/initialData';
+import { mergeBlogPosts } from '@/lib/blogContent';
 
 const formatDate = (value?: string | null) => {
   if (!value) return '';
@@ -18,8 +19,17 @@ const formatDate = (value?: string | null) => {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
+const blogRoute = (post: BlogPost) => {
+  const slug = String(post.slug || post.title || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)+/g, '');
+  return slug ? `/blog/${slug}` : '/blog';
+};
+
 const BlogPage = () => {
-  const initialPosts = getInitialData()?.blogs || [];
+  const initialPosts = mergeBlogPosts(getInitialData()?.blogs || []);
   const [posts, setPosts] = useState<BlogPost[]>(initialPosts);
   const [loading, setLoading] = useState(initialPosts.length === 0);
   const [filter, setFilter] = useState<'all' | 'published' | 'draft'>('published');
@@ -31,20 +41,20 @@ const BlogPage = () => {
       try {
         const data = isAdminAuthenticated ? await fetchAdminBlogs() : await fetchBlogs();
         if (!active) return;
-        setPosts(Array.isArray(data) ? data : []);
+        setPosts(mergeBlogPosts(Array.isArray(data) ? data : []));
       } catch {
         if (!active) return;
         if (isAdminAuthenticated) {
           try {
             const fallback = await fetchBlogs();
             if (!active) return;
-            setPosts(Array.isArray(fallback) ? fallback : []);
+            setPosts(mergeBlogPosts(Array.isArray(fallback) ? fallback : []));
             return;
           } catch {
             if (!active) return;
           }
         }
-        setPosts([]);
+        setPosts((current) => mergeBlogPosts(current));
       } finally {
         if (active) setLoading(false);
       }
@@ -63,7 +73,7 @@ const BlogPage = () => {
 
   const visiblePosts = isAdminAuthenticated
     ? posts.filter((p) => (filter === 'all' ? true : p.status === filter))
-    : posts;
+    : posts.filter((post) => post.status !== 'draft');
 
   const featured = visiblePosts[0];
   const rest = visiblePosts.slice(1);
@@ -71,8 +81,8 @@ const BlogPage = () => {
   return (
     <div className="min-h-screen bg-background">
       <SEO
-        title="BrajMart Blog | Spiritual Guides, Stories & Vrindavan Wisdom"
-        description="Read devotional stories, shopping guides and spiritual insights from BrajMart. Explore articles inspired by Vrindavan and Braj culture."
+        title="BrajMart Blog | Devotional Product Guides & Reading"
+        description="Explore practical guides to devotional accessories, Bhagavad Gita editions, and pooja item shopping, alongside other BrajMart blog articles."
         path="/blog"
         schema={[
           breadcrumbSchema([
@@ -86,10 +96,10 @@ const BlogPage = () => {
       <section className="relative bg-maroon-dark text-primary-foreground py-6 md:py-10">
         <div className="container mx-auto px-4 text-center">
           <ScrollReveal>
-            <p className="text-gold font-cinzel tracking-[0.2em] text-sm mb-4">DIVINE WISDOM</p>
+            <p className="text-gold font-cinzel tracking-[0.2em] text-sm mb-4">BLOG & GUIDES</p>
             <h1 className="font-cinzel text-3xl md:text-5xl font-bold mb-4 text-white">BrajMart Blog</h1>
             <p className="text-primary-foreground/70 max-w-xl mx-auto font-playfair">
-              Stories, guides, and spiritual wisdom from the heart of Vrindavan.
+              Browse practical guides to products and reading topics available in the BrajMart catalog.
             </p>
           </ScrollReveal>
         </div>
@@ -130,14 +140,21 @@ const BlogPage = () => {
 
           {featured && (
             <ScrollReveal>
-              <article className="grid md:grid-cols-[1.1fr_1fr] gap-8 items-stretch bg-card border border-border rounded-3xl overflow-hidden hover:shadow-xl transition-all">
-                <div className="h-full min-h-[240px]">
-                  {featured.coverImage ? (
-                    <img src={featured.coverImage} alt={featured.title} className="w-full h-full object-cover" loading="lazy" />
-                  ) : (
-                    <div className="w-full h-full bg-pearl" />
-                  )}
-                </div>
+              <article className={`grid ${featured.coverImage ? 'md:grid-cols-[1.1fr_1fr]' : ''} gap-8 items-stretch bg-card border border-border rounded-3xl overflow-hidden hover:shadow-xl transition-all`}>
+                {featured.coverImage && (
+                  <div className="aspect-[3/2] min-h-[240px] md:aspect-auto">
+                    <img
+                      src={featured.coverImage}
+                      alt={featured.coverImageAlt || featured.title}
+                      width={960}
+                      height={640}
+                      loading="eager"
+                      decoding="async"
+                      {...({ fetchpriority: 'high' } as Record<string, string>)}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
                 <div className="p-8 flex flex-col justify-center">
                   <div className="flex flex-wrap items-center gap-2 mb-3">
                     <span className="inline-flex w-fit px-3 py-1 rounded-full bg-saffron/10 text-saffron text-xs font-semibold">
@@ -156,11 +173,13 @@ const BlogPage = () => {
                     {featured.excerpt}
                   </p>
                   <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground mb-5">
-                    <span className="flex items-center gap-1"><Calendar size={12} /> {formatDate(featured.publishedAt || featured.createdAt)}</span>
-                    <span className="flex items-center gap-1"><Clock size={12} /> {featured.readTime || 5} min read</span>
-                    <span className="text-saffron">By {featured.author || 'BrajMart Team'}</span>
+                    {(featured.publishedAt || (isAdminAuthenticated && featured.createdAt)) && (
+                      <span className="flex items-center gap-1"><Calendar size={12} /> {formatDate(featured.publishedAt || featured.createdAt)}</span>
+                    )}
+                    {featured.readTime ? <span className="flex items-center gap-1"><Clock size={12} /> {featured.readTime} min read</span> : null}
+                    {featured.author ? <span className="text-saffron">By {featured.author}</span> : null}
                   </div>
-                  <Link to={`/blog/${featured.slug}`} className="inline-flex items-center gap-2 text-saffron font-semibold text-sm hover:underline">
+                  <Link to={blogRoute(featured)} className="inline-flex items-center gap-2 text-saffron font-semibold text-sm hover:underline">
                     Read full story <ArrowRight size={14} />
                   </Link>
                 </div>
@@ -173,13 +192,19 @@ const BlogPage = () => {
               {rest.map((post, i) => (
                 <ScrollReveal key={post.id} delay={i * 0.08}>
                   <article className="bg-card rounded-2xl border border-border overflow-hidden group hover:border-gold/40 hover:shadow-xl transition-all duration-300">
-                    <div className="aspect-[3/2] overflow-hidden">
-                      {post.coverImage ? (
-                        <img src={post.coverImage} alt={post.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" />
-                      ) : (
-                        <div className="w-full h-full bg-pearl" />
-                      )}
-                    </div>
+                    {post.coverImage && (
+                      <div className="aspect-[3/2] overflow-hidden">
+                        <img
+                          src={post.coverImage}
+                          alt={post.coverImageAlt || post.title}
+                          width={720}
+                          height={480}
+                          className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      </div>
+                    )}
                     <div className="p-6">
                       <div className="flex flex-wrap items-center gap-2 mb-3">
                         <span className="inline-block px-3 py-1 rounded-full bg-saffron/10 text-saffron text-xs font-semibold">
@@ -197,10 +222,10 @@ const BlogPage = () => {
                       <p className="text-muted-foreground text-sm leading-relaxed line-clamp-3 mb-4">{post.excerpt}</p>
                       <div className="flex items-center justify-between text-xs text-muted-foreground">
                         <div className="flex items-center gap-3">
-                          <span className="flex items-center gap-1"><Calendar size={12} /> {formatDate(post.publishedAt || post.createdAt)}</span>
-                          <span className="flex items-center gap-1"><Clock size={12} /> {post.readTime || 5} min</span>
+                          {(post.publishedAt || (isAdminAuthenticated && post.createdAt)) && <span className="flex items-center gap-1"><Calendar size={12} /> {formatDate(post.publishedAt || post.createdAt)}</span>}
+                          {post.readTime ? <span className="flex items-center gap-1"><Clock size={12} /> {post.readTime} min</span> : null}
                         </div>
-                        <Link to={`/blog/${post.slug}`} className="text-saffron font-semibold flex items-center gap-1 group-hover:gap-2 transition-all">
+                        <Link to={blogRoute(post)} className="text-saffron font-semibold flex items-center gap-1 group-hover:gap-2 transition-all">
                           Read <ArrowRight size={12} />
                         </Link>
                       </div>

@@ -3,9 +3,11 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sendPasswordResetOtp = exports.sendVerifyOtp = exports.sendVerifyEmail = exports.sendShippingUpdate = exports.sendAdminPaymentNotice = exports.sendPaymentFailed = exports.sendPaymentReceipt = exports.buildPaymentReceiptHtml = exports.sendOrderConfirmation = exports.sendEmail = void 0;
+exports.sendPasswordResetOtp = exports.sendVerifyOtp = exports.sendVerifyEmail = exports.sendShippingUpdate = exports.sendAdminPaymentNotice = exports.sendPaymentFailed = exports.sendPaymentReceipt = exports.buildPaymentReceiptHtml = exports.sendOrderConfirmation = exports.sendCouponOfferEmail = exports.sendPendingPaymentReminderEmail = exports.sendSavedProductsReminderEmail = exports.sendCartReminderEmail = exports.sendEmail = exports.EmailProviderResponseError = void 0;
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const db_1 = require("./db");
+const orderInvoice_1 = require("./orderInvoice");
+const orderInvoiceExport_1 = require("./orderInvoiceExport");
 let cachedTransporter = null;
 let verifiedOnce = false;
 const getResendConfig = () => {
@@ -60,38 +62,56 @@ const getTransporter = () => {
     cachedTransporter = createTransporter({ host, port, user, pass });
     return cachedTransporter;
 };
-const sendViaResend = async (to, subject, html) => {
+class EmailProviderResponseError extends Error {
+    constructor(message, status) {
+        super(message);
+        this.status = status;
+        this.name = 'EmailProviderResponseError';
+    }
+}
+exports.EmailProviderResponseError = EmailProviderResponseError;
+const sendViaResend = async (to, subject, html, idempotencyKey, attachments) => {
     const { apiKey, from } = getResendConfig();
     if (!apiKey)
         throw new Error('Resend not configured');
+    const headers = {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+    };
+    if (idempotencyKey)
+        headers['Idempotency-Key'] = idempotencyKey;
     const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
-        headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-        },
+        headers,
         body: JSON.stringify({
             from,
             to,
             subject,
             html,
+            attachments: attachments?.map((attachment) => ({
+                filename: attachment.filename,
+                content: attachment.content.toString('base64'),
+            })),
         }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         const msg = typeof data?.message === 'string' ? data.message : `Resend request failed (${res.status})`;
-        throw new Error(msg);
+        throw new EmailProviderResponseError(msg, res.status);
     }
 };
-const sendEmail = async (to, subject, html) => {
+const sendEmail = async (to, subject, html, options = {}) => {
     const fromAddress = process.env.EMAIL_FROM || process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@brajmart.com';
     const from = `BrajMart <${fromAddress}>`;
     // Prefer HTTPS-based email providers in production since many hosts block outbound SMTP ports.
     const preferProvider = String(process.env.EMAIL_PROVIDER || '').toLowerCase();
     if (preferProvider === 'resend' || process.env.RESEND_API_KEY) {
-        await sendViaResend(to, subject, html);
-        console.log('Email sent (resend)', { to, subject });
+        await sendViaResend(to, subject, html, options.idempotencyKey, options.attachments);
+        console.log('Email sent (resend)', options.suppressRecipientLog ? { subject } : { to, subject });
         return;
+    }
+    if (options.idempotencyKey) {
+        throw new Error('Idempotent email delivery requires the Resend provider');
     }
     const transporter = getTransporter();
     if (!transporter) {
@@ -102,7 +122,10 @@ const sendEmail = async (to, subject, html) => {
             await transporter.verify();
             verifiedOnce = true;
         }
-        await transporter.sendMail({ from, to, subject, html });
+        await transporter.sendMail({
+            from, to, subject, html,
+            attachments: options.attachments?.map(({ filename, content, contentType }) => ({ filename, content, contentType })),
+        });
         console.log('Email sent', { to, subject });
     }
     catch (err) {
@@ -116,7 +139,10 @@ const sendEmail = async (to, subject, html) => {
                 const altPort = port === 465 ? 587 : 465;
                 const alt = createTransporter({ host, port: altPort, user, pass });
                 await alt.verify();
-                await alt.sendMail({ from, to, subject, html });
+                await alt.sendMail({
+                    from, to, subject, html,
+                    attachments: options.attachments?.map(({ filename, content, contentType }) => ({ filename, content, contentType })),
+                });
                 cachedTransporter = alt;
                 verifiedOnce = true;
                 console.log('Email sent (retry)', { to, subject, port: altPort });
@@ -250,6 +276,102 @@ const renderItemsTable = (items) => {
     </table>
   `;
 };
+const getPublicStoreUrl = () => {
+    const configured = String(process.env.FRONTEND_URL || process.env.PUBLIC_APP_URL || process.env.SITE_URL || process.env.APP_URL || 'https://brajmart.com').trim();
+    try {
+        const url = new URL(configured);
+        if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1')
+            return 'https://brajmart.com';
+        return url.origin;
+    }
+    catch {
+        return 'https://brajmart.com';
+    }
+};
+const sendCartReminderEmail = async (to, payload) => {
+    const firstName = String(payload.customerName || '').trim().split(/\s+/)[0] || 'there';
+    const html = await brandWrapper('Your BrajMart cart is waiting', `<p>Namaste ${escapeHtml(firstName)},</p>
+     <p>You left a few lovely items in your cart. We saved this summary to make it easy to pick up where you left off:</p>
+     ${renderItemsTable(payload.items)}
+     <p style="text-align:right;margin:12px 0 18px;"><strong>Current item subtotal: ${formatMoney(payload.itemsSubtotal)}</strong></p>
+     <p>Prices and availability are confirmed again when you return to checkout. If you have already placed your order, please disregard this note.</p>
+     <p><a href="${escapeHtml(`${getPublicStoreUrl()}/cart`)}" style="display:inline-block;padding:12px 18px;background:#c58f1f;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Continue to your cart</a></p>
+     <p style="margin-top:20px;font-size:12px;color:#74685a;">You received this one-time cart reminder because you asked BrajMart to send it during checkout. <a href="${escapeHtml(payload.unsubscribeUrl)}">Stop cart and offer emails</a>.</p>`);
+    await (0, exports.sendEmail)(to, 'A little reminder from BrajMart', html, {
+        idempotencyKey: payload.idempotencyKey,
+        suppressRecipientLog: true,
+    });
+};
+exports.sendCartReminderEmail = sendCartReminderEmail;
+const sendSavedProductsReminderEmail = async (to, payload) => {
+    const storeUrl = getPublicStoreUrl();
+    const section = (title, items) => {
+        if (!items.length)
+            return '';
+        const subtotal = items.reduce((sum, item) => sum + Math.round(Number(item.price) * 100) * Number(item.quantity || 1), 0) / 100;
+        const rows = items.map((item) => {
+            const details = [item.sku ? `SKU: ${item.sku}` : '', item.selectedSize ? `Size: ${item.selectedSize}` : '',
+                item.selectedPieces ? `Pieces: ${item.selectedPieces}` : '',
+                ...Object.entries(item.selectedAttributes || {}).map(([name, value]) => `${name}: ${value}`)].filter(Boolean);
+            const url = `${storeUrl}/product/${encodeURIComponent(item.slug || item.productId || '')}`;
+            return `<tr><td style="padding:10px 6px;border-bottom:1px solid #efe6d6;">
+        <a href="${escapeHtml(url)}">${escapeHtml(item.name || 'Product')}</a>
+        ${details.length ? `<br><small>${escapeHtml(details.join(' · '))}</small>` : ''}</td>
+        <td style="padding:10px 6px;text-align:center;">${Number(item.quantity || 1)}</td>
+        <td style="padding:10px 6px;text-align:right;">${formatMoney(Number(item.price))}</td>
+        <td style="padding:10px 6px;text-align:right;">${formatMoney(Math.round(Number(item.price) * 100) * Number(item.quantity || 1) / 100)}</td></tr>`;
+        }).join('');
+        return `<h3>${title}</h3><table style="width:100%;border-collapse:collapse;font-size:13px;">
+      <thead><tr><th style="text-align:left;">Product</th><th>Qty</th><th>Current price</th><th>Subtotal</th></tr></thead><tbody>${rows}</tbody></table>
+      <p style="text-align:right;"><strong>${title === 'Your cart' ? 'Cart item subtotal' : 'Favorites value (1 each)'}: ${formatMoney(subtotal)}</strong></p>`;
+    };
+    const firstName = String(payload.customerName || '').trim().split(/\s+/)[0] || 'there';
+    const button = (path, label) => `<a href="${escapeHtml(`${storeUrl}${path}`)}" style="display:inline-block;margin:4px 8px 4px 0;padding:12px 18px;background:#c58f1f;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">${label}</a>`;
+    const html = await brandWrapper('Your saved BrajMart products are waiting', `<p>Namaste ${escapeHtml(firstName)},</p><p>You saved these products for later. Ready to make them yours? Return to your cart to proceed with your order, or move your favorites into the cart when you are ready.</p>
+    ${section('Your cart', payload.cartItems)}${section('Your favorites', payload.favoriteItems)}
+    <p>These are current item prices. Shipping, packaging, COD charges and any discounts are calculated at checkout. Prices and availability may change. Unavailable products have been left out of this reminder.</p>
+    <p>${payload.cartItems.length ? button('/cart', 'Proceed with your order') : ''}${payload.favoriteItems.length ? button('/wishlist', 'View your favorites') : ''}</p>
+    <p>Use the same account or browser to view your saved items. You can also open each product above to add it to your cart.</p>
+    <p style="margin-top:20px;font-size:12px;color:#74685a;">You requested a reminder about your cart and favorites. If you have already ordered, please disregard this note. <a href="${escapeHtml(payload.unsubscribeUrl)}">Stop optional BrajMart follow-ups</a>.</p>`);
+    await (0, exports.sendEmail)(to, 'Ready to order your saved BrajMart products?', html, { idempotencyKey: payload.idempotencyKey, suppressRecipientLog: true });
+};
+exports.sendSavedProductsReminderEmail = sendSavedProductsReminderEmail;
+const sendPendingPaymentReminderEmail = async (to, payload) => {
+    const firstName = String(payload.customerName || '').trim().split(/\s+/)[0] || 'there';
+    const html = await brandWrapper('Your BrajMart payment is waiting', `<p>Namaste ${escapeHtml(firstName)},</p>
+     <p>It looks like payment for order <strong>#${escapeHtml(payload.orderId)}</strong> was not completed. Here is the order summary:</p>
+     ${renderItemsTable(payload.items)}
+     <p style="text-align:right;margin:12px 0 18px;"><strong>Amount due: ${formatMoney(payload.amountDue)}</strong></p>
+     <p>When convenient, you can safely return to the payment page to check the status or try again. If you have already paid, please disregard this note.</p>
+     <p><a href="${escapeHtml(payload.paymentUrl)}" style="display:inline-block;padding:12px 18px;background:#c58f1f;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Review order and payment</a></p>
+     <p style="margin-top:20px;font-size:12px;color:#74685a;">You received this reminder because you asked BrajMart to contact you if checkout was left unfinished. <a href="${escapeHtml(payload.unsubscribeUrl)}">Stop optional BrajMart follow-ups</a>.</p>`);
+    await (0, exports.sendEmail)(to, `Complete payment for BrajMart order #${payload.orderId}`, html, {
+        idempotencyKey: payload.idempotencyKey,
+        suppressRecipientLog: true,
+    });
+};
+exports.sendPendingPaymentReminderEmail = sendPendingPaymentReminderEmail;
+const sendCouponOfferEmail = async (to, payload) => {
+    const firstName = String(payload.customerName || '').trim().split(/\s+/)[0] || 'there';
+    const validUntilText = payload.validUntil
+        ? new Date(payload.validUntil).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+        : '';
+    const html = await brandWrapper(payload.title || 'A BrajMart offer for you', `<p>Namaste ${escapeHtml(firstName)},</p>
+     <p>We have a new BrajMart offer we thought you might enjoy.</p>
+     <div style="margin:16px 0;padding:16px;border:1px solid #eadfce;border-radius:10px;background:#fffaf2;">
+       <p style="margin:0;font-size:18px;font-weight:800;color:#3b1c12;">${escapeHtml(payload.title || 'A special offer')}</p>
+       <p style="margin:8px 0;">${escapeHtml(payload.description)}</p>
+       <p style="margin:8px 0 0;">Use code <strong style="font-family:monospace;">${escapeHtml(payload.code)}</strong> at checkout.</p>
+       ${validUntilText ? `<p style="margin:8px 0 0;font-size:12px;color:#74685a;">Offer ends ${escapeHtml(validUntilText)}.</p>` : ''}
+     </div>
+     <p><a href="${escapeHtml(`${getPublicStoreUrl()}/products`)}" style="display:inline-block;padding:12px 18px;background:#c58f1f;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Explore BrajMart</a></p>
+     <p style="margin-top:20px;font-size:12px;color:#74685a;">You are receiving offers because you opted in to BrajMart email updates. <a href="${escapeHtml(payload.unsubscribeUrl)}">Stop optional BrajMart follow-ups</a>.</p>`);
+    await (0, exports.sendEmail)(to, payload.title || 'A new offer from BrajMart', html, {
+        idempotencyKey: payload.idempotencyKey,
+        suppressRecipientLog: true,
+    });
+};
+exports.sendCouponOfferEmail = sendCouponOfferEmail;
 const renderAddress = (label, addr) => {
     if (!addr)
         return '';
@@ -378,7 +500,23 @@ exports.buildPaymentReceiptHtml = buildPaymentReceiptHtml;
 const sendPaymentReceipt = async (to, payload) => {
     const invoiceNumber = payload.invoiceNumber ? String(payload.invoiceNumber) : payload.orderId;
     const html = await (0, exports.buildPaymentReceiptHtml)(payload);
-    await (0, exports.sendEmail)(to, `BrajMart Invoice #${invoiceNumber}`, html);
+    if (!(0, db_1.isDbConnected)())
+        throw new Error('Cannot attach order invoice while the database is unavailable');
+    const orderRows = await (0, db_1.dbQuery)('SELECT * FROM orders WHERE id = ? LIMIT 1', [payload.orderId]);
+    const orderRow = orderRows[0];
+    if (!orderRow)
+        throw new Error(`Cannot attach invoice: order ${payload.orderId} was not found`);
+    const [invoiceOrder] = await (0, orderInvoiceExport_1.resolveInvoiceOrderSkus)([orderRow]);
+    const invoicePayments = await (0, orderInvoiceExport_1.loadInvoicePayments)([orderRow.id]);
+    const savedPayment = invoicePayments.get(String(orderRow.id));
+    const invoicePdf = await (0, orderInvoice_1.buildOrderInvoicePdf)(invoiceOrder, {
+        transactionId: savedPayment?.transactionId || payload.paymentId,
+        method: savedPayment?.method || payload.details?.paymentMethod || orderRow.payment_method,
+    });
+    const filename = (0, orderInvoice_1.orderInvoiceFilename)(orderRow.id, orderRow);
+    await (0, exports.sendEmail)(to, `BrajMart Invoice #${invoiceNumber}`, html, {
+        attachments: [{ filename, content: invoicePdf, contentType: 'application/pdf' }],
+    });
 };
 exports.sendPaymentReceipt = sendPaymentReceipt;
 const sendPaymentFailed = async (to, payload) => {

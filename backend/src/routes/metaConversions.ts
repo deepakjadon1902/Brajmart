@@ -1,4 +1,3 @@
-import crypto from 'crypto';
 import express from 'express';
 import { dbExecute, dbQuery, isDbConnected } from '../lib/db';
 import { verifyCapturedRazorpayPayment } from '../lib/razorpayVerification';
@@ -28,6 +27,13 @@ const EVENT_NAME_MAP: Record<string, string> = {
 };
 
 const cleanString = (value: unknown) => String(value ?? '').trim();
+const SENSITIVE_ANALYTICS_FIELDS = new Set([
+  'address', 'billing_address', 'client_ip', 'client_ip_address', 'client_user_agent',
+  'customer', 'customer_email', 'customer_name', 'customer_phone', 'email', 'external_id',
+  'fbc', 'fbp', 'first_name', 'full_name', 'last_name', 'name', 'payment_id',
+  'payment_method', 'payment_token', 'payment_type', 'phone', 'phone_number', 'postal_code',
+  'query', 'shipping_address', 'search_string', 'user_agent', 'user_id', 'zip',
+]);
 let metaEventSchemaReady: Promise<void> | null = null;
 
 const ensureMetaEventSchema = () => {
@@ -71,59 +77,21 @@ const ensureMetaEventSchema = () => {
   return metaEventSchemaReady;
 };
 
-const sha256 = (value: string) =>
-  crypto.createHash('sha256').update(value).digest('hex');
-
-const hashEmail = (value: unknown) => {
-  const email = cleanString(value).toLowerCase();
-  if (!email || !email.includes('@')) return '';
-  return sha256(email);
-};
-
-const hashPhone = (value: unknown) => {
-  let digits = cleanString(value).replace(/\D/g, '');
-  if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
-  if (digits.length === 10 && /^[6-9]/.test(digits)) digits = `91${digits}`;
-  if (digits.length < 7) return '';
-  return sha256(digits);
-};
-
-const hashExternalId = (value: unknown) => {
-  const externalId = cleanString(value).toLowerCase();
-  if (!externalId) return '';
-  return sha256(externalId);
-};
-
-const getClientIp = (req: express.Request) => {
-  const forwardedFor = cleanString(req.headers['x-forwarded-for']).split(',')[0]?.trim();
-  const ip =
-    forwardedFor ||
-    cleanString(req.headers['cf-connecting-ip']) ||
-    cleanString(req.headers['x-real-ip']) ||
-    cleanString(req.socket.remoteAddress);
-
-  return ip.replace(/^::ffff:/, '');
-};
+const META_MARKETING_CONSENT_MARKER = 'marketing-consent-v1';
 
 const normalizeCustomData = (value: unknown) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const out: Record<string, unknown> = {};
+  const cleanValue = (raw: unknown): unknown => {
+    if (Array.isArray(raw)) return raw.map(cleanValue).filter((item) => item !== undefined && item !== null && item !== '');
+    if (!raw || typeof raw !== 'object') return raw;
+    return Object.fromEntries(Object.entries(raw as Record<string, unknown>)
+      .filter(([key, item]) => !SENSITIVE_ANALYTICS_FIELDS.has(key.toLowerCase()) && item !== undefined && item !== null && item !== '')
+      .map(([key, item]) => [key, cleanValue(item)]));
+  };
   Object.entries(value as Record<string, unknown>).forEach(([key, raw]) => {
-    if (raw === undefined || raw === null || raw === '') return;
-    if (Array.isArray(raw)) {
-      out[key] = raw
-        .map((item) => {
-          if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
-          const cleaned: Record<string, unknown> = {};
-          Object.entries(item as Record<string, unknown>).forEach(([nestedKey, nestedValue]) => {
-            if (nestedValue !== undefined && nestedValue !== null && nestedValue !== '') cleaned[nestedKey] = nestedValue;
-          });
-          return cleaned;
-        })
-        .filter((item) => item !== undefined && item !== null && item !== '');
-      return;
-    }
-    out[key] = raw;
+    if (SENSITIVE_ANALYTICS_FIELDS.has(key.toLowerCase()) || raw === undefined || raw === null || raw === '') return;
+    out[key] = cleanValue(raw);
   });
   return out;
 };
@@ -267,40 +235,30 @@ export const getVerifiedRazorpayPurchase = async (
   }
 };
 
-const normalizeSourceUrl = (value: unknown, req: express.Request) => {
-  const raw = cleanString(value) || cleanString(req.headers.referer);
-  if (/^https?:\/\//i.test(raw)) return raw;
-
+const sanitizeSourceUrl = (value: unknown) => {
+  const raw = cleanString(value);
   const siteUrl = cleanString(process.env.FRONTEND_URL || process.env.SITE_URL) || DEFAULT_SITE_URL;
   try {
-    return new URL(raw || '/', siteUrl).toString();
+    const site = new URL(siteUrl);
+    const parsed = new URL(raw || '/', site);
+    const origin = parsed.origin === site.origin ? parsed.origin : site.origin;
+    const pathname = parsed.pathname.replace(/^\/payment-status\/[^/]+/, '/payment-status');
+    return `${origin}${pathname}`;
   } catch {
-    return siteUrl;
+    return DEFAULT_SITE_URL;
   }
 };
 
-const readRequestCookie = (req: express.Request, name: string) => {
-  const cookieHeader = cleanString(req.headers.cookie);
-  if (!cookieHeader) return '';
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${escapedName}=([^;]*)`));
-  if (!match) return '';
-  try {
-    return decodeURIComponent(match[1] || '');
-  } catch {
-    return match[1] || '';
-  }
-};
+const normalizeSourceUrl = (value: unknown, req: express.Request) =>
+  sanitizeSourceUrl(cleanString(value) || cleanString(req.headers.referer));
 
-const normalizeMetaContext = (value: unknown, req?: express.Request) => {
+const normalizeMetaContext = (value: unknown) => {
   const raw = parseObject(value);
+  const marketingConsent = raw.marketingConsent === true;
   return {
-    clientIp: cleanString(raw.clientIp) || (req ? getClientIp(req) : ''),
-    clientUserAgent: cleanString(raw.clientUserAgent) || (req ? cleanString(req.headers['user-agent']) : ''),
-    fbp: cleanString(raw.fbp) || (req ? readRequestCookie(req, '_fbp') : ''),
-    fbc: cleanString(raw.fbc) || (req ? readRequestCookie(req, '_fbc') : ''),
-    eventSourceUrl: req ? normalizeSourceUrl(raw.eventSourceUrl, req) : cleanString(raw.eventSourceUrl),
-    externalId: cleanString(raw.externalId),
+    marketingConsent,
+    clientUserAgent: marketingConsent ? cleanString(raw.clientUserAgent).slice(0, 500) : '',
+    eventSourceUrl: marketingConsent ? sanitizeSourceUrl(raw.eventSourceUrl) : '',
   };
 };
 
@@ -323,19 +281,10 @@ const sendMetaConversionApiEvent = async (input: {
     return { ok: false, skipped: true, reason: 'not_configured' };
   }
 
-  const userData = input.userData || {};
-  const emailHash = hashEmail(userData.email);
-  const phoneHash = hashPhone(userData.phone);
-  const externalIdHash = hashExternalId(userData.externalId || userData.email);
-  const metaUserData: Record<string, unknown> = {};
-
-  if (cleanString(userData.clientIp)) metaUserData.client_ip_address = cleanString(userData.clientIp);
-  if (cleanString(userData.clientUserAgent)) metaUserData.client_user_agent = cleanString(userData.clientUserAgent);
-  if (emailHash) metaUserData.em = [emailHash];
-  if (phoneHash) metaUserData.ph = [phoneHash];
-  if (externalIdHash) metaUserData.external_id = externalIdHash;
-  if (cleanString(userData.fbp)) metaUserData.fbp = cleanString(userData.fbp);
-  if (cleanString(userData.fbc)) metaUserData.fbc = cleanString(userData.fbc);
+  const clientUserAgent = cleanString(input.userData?.clientUserAgent).slice(0, 500);
+  if (!clientUserAgent) {
+    return { ok: false, skipped: true, reason: 'meta_client_user_agent_missing' };
+  }
 
   const payload: Record<string, unknown> = {
     data: [{
@@ -344,7 +293,9 @@ const sendMetaConversionApiEvent = async (input: {
       event_id: input.eventId,
       event_source_url: input.eventSourceUrl || DEFAULT_SITE_URL,
       action_source: 'website',
-      user_data: metaUserData,
+      // The consented user agent is required for a website event. No contact,
+      // cookie, IP, payment, or customer account identifiers are included.
+      user_data: { client_user_agent: clientUserAgent },
       custom_data: input.customData,
     }],
   };
@@ -425,35 +376,35 @@ const getOrderPhone = (order: any) => {
   return cleanString(billing?.mobile || billing?.phone || shipping?.mobile || shipping?.phone);
 };
 
-export const captureMetaOrderContext = async (orderId: number | string, value: unknown, req?: express.Request) => {
+export const captureMetaOrderContext = async (orderId: number | string, value: unknown, _req?: express.Request) => {
   if (!isDbConnected()) return;
   const orderIdString = cleanString(orderId);
   if (!/^\d+$/.test(orderIdString)) return;
 
-  const context = normalizeMetaContext(value, req);
-  if (!context.clientIp && !context.clientUserAgent && !context.fbp && !context.fbc && !context.eventSourceUrl && !context.externalId) return;
-
+  const context = normalizeMetaContext(value);
   await ensureMetaEventSchema();
+  if (!context.marketingConsent) {
+    await dbExecute('DELETE FROM meta_order_contexts WHERE order_id = ?', [orderIdString]);
+    return;
+  }
+
   await dbExecute(
     `INSERT INTO meta_order_contexts
       (order_id, client_ip, client_user_agent, fbp, fbc, event_source_url, external_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, NULL, ?, NULL, NULL, ?, ?)
      ON DUPLICATE KEY UPDATE
-      client_ip = COALESCE(NULLIF(VALUES(client_ip), ''), client_ip),
-      client_user_agent = COALESCE(NULLIF(VALUES(client_user_agent), ''), client_user_agent),
-      fbp = COALESCE(NULLIF(VALUES(fbp), ''), fbp),
-      fbc = COALESCE(NULLIF(VALUES(fbc), ''), fbc),
-      event_source_url = COALESCE(NULLIF(VALUES(event_source_url), ''), event_source_url),
-      external_id = COALESCE(NULLIF(VALUES(external_id), ''), external_id),
+      client_ip = NULL,
+      client_user_agent = VALUES(client_user_agent),
+      fbp = NULL,
+      fbc = NULL,
+      event_source_url = VALUES(event_source_url),
+      external_id = VALUES(external_id),
       updated_at = NOW()`,
     [
       orderIdString,
-      context.clientIp || null,
       context.clientUserAgent || null,
-      context.fbp || null,
-      context.fbc || null,
-      context.eventSourceUrl || null,
-      context.externalId || null,
+      context.eventSourceUrl || DEFAULT_SITE_URL,
+      META_MARKETING_CONSENT_MARKER,
     ]
   );
 };
@@ -464,20 +415,15 @@ const getMetaOrderContext = async (orderId: string) => {
   const row = rows[0];
   if (!row) return {};
   return {
-    clientIp: cleanString(row.client_ip),
+    marketingConsent: cleanString(row.external_id) === META_MARKETING_CONSENT_MARKER,
     clientUserAgent: cleanString(row.client_user_agent),
-    fbp: cleanString(row.fbp),
-    fbc: cleanString(row.fbc),
-    eventSourceUrl: cleanString(row.event_source_url),
-    externalId: cleanString(row.external_id),
+    eventSourceUrl: sanitizeSourceUrl(row.event_source_url),
   };
 };
 
 type VerifiedMetaPurchaseOptions = {
   paymentMethod?: string;
-  paymentType?: string;
   eventSourceUrl?: string;
-  userData?: Record<string, unknown>;
 };
 
 export const sendVerifiedMetaPurchaseForOrder = async (
@@ -501,8 +447,6 @@ export const sendVerifiedMetaPurchaseForOrder = async (
     return { ok: false, skipped: true, reason: 'not_razorpay_verified' };
   }
 
-  const paymentMethod = 'Razorpay';
-  const paymentType = 'Razorpay';
   const items = parseOrderItems(order.items).map((item) => {
     const id = orderItemId(item);
     const quantity = Number(item.quantity ?? 1);
@@ -526,9 +470,6 @@ export const sendVerifiedMetaPurchaseForOrder = async (
     content_type: 'product',
     contents: items,
     num_items: items.reduce((sum, item) => sum + item.quantity, 0),
-    payment_id: paymentId || undefined,
-    payment_type: paymentType,
-    payment_method: paymentMethod,
   });
   const eventId = `brajmart.Purchase.order.${orderIdString}`;
   if (!isValidPurchasePayload(eventId, customData)) {
@@ -545,26 +486,25 @@ export const sendVerifiedMetaPurchaseForOrder = async (
     return { ok: false, skipped: true, reason: 'purchase_too_old_for_meta_capi' };
   }
 
+  const storedContext = await getMetaOrderContext(orderIdString);
+  if (!(storedContext as any).marketingConsent) {
+    return { ok: false, skipped: true, reason: 'marketing_consent_missing' };
+  }
+
   const reservation = await reserveMetaConversionEvent(eventId, 'Purchase', orderIdString);
   if (!reservation.reserved) {
     return { ok: true, skipped: true, reason: 'duplicate_purchase_event', status: reservation.status, eventId };
   }
 
   try {
-    const storedContext = await getMetaOrderContext(orderIdString);
-    const fallbackSourceUrl = `${cleanString(process.env.FRONTEND_URL || process.env.SITE_URL) || DEFAULT_SITE_URL}/payment-status/${encodeURIComponent(cleanString(statusToken || orderIdString))}`;
+    const fallbackSourceUrl = `${cleanString(process.env.FRONTEND_URL || process.env.SITE_URL) || DEFAULT_SITE_URL}/payment-status`;
     const storedSourceUrl = cleanString((storedContext as any).eventSourceUrl);
     const result = await sendMetaConversionApiEvent({
       eventName: 'Purchase',
       eventId,
       eventTime,
       eventSourceUrl: cleanString(options.eventSourceUrl) || storedSourceUrl || fallbackSourceUrl,
-      userData: {
-        ...storedContext,
-        ...(options.userData || {}),
-        email: order.customer_email,
-        phone: getOrderPhone(order),
-      },
+      userData: { clientUserAgent: (storedContext as any).clientUserAgent },
       customData,
     });
     await markMetaConversionEvent(eventId, result.ok ? 'sent' : 'failed', result);
@@ -583,24 +523,19 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ message: 'Invalid Meta event payload.' });
   }
   const customData = normalizeCustomData(body.customData);
+  if (body.marketingConsent !== true) {
+    return res.status(403).json({ message: 'Marketing events require optional cookie consent.' });
+  }
   if (eventName === 'Purchase') {
     return res.status(403).json({ message: 'Purchase events are sent only after server-verified Razorpay payment.' });
   }
-
-  const userData = body.userData && typeof body.userData === 'object' ? body.userData as Record<string, unknown> : {};
-  const clientUserAgent = cleanString(userData.clientUserAgent) || cleanString(req.headers['user-agent']);
-  const clientIp = getClientIp(req);
 
   try {
     const data = await sendMetaConversionApiEvent({
       eventName,
       eventId,
       eventSourceUrl: normalizeSourceUrl(body.eventSourceUrl, req),
-      userData: {
-        ...userData,
-        clientIp,
-        clientUserAgent,
-      },
+      userData: body.userData && typeof body.userData === 'object' ? body.userData as Record<string, unknown> : {},
       customData,
     });
     if (!data.ok && !data.skipped) {

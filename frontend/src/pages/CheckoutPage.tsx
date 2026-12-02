@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, MapPin, CreditCard, CheckCircle2, ShieldCheck, Check, Minus, Plus, Trash2, Truck, Tag, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -15,6 +15,7 @@ import Footer from '@/components/layout/Footer';
 import { fetchPublicSettings, createOrder, createCashfreeOrder, checkDeliveryServicePincode, validateCoupon, validateCart, type CartValidationResponse, type PersistedProductInterestItem } from '@/lib/api';
 import { getMetaAttributionContext, trackMetaPixelEvent } from '@/lib/metaPixel';
 import { getGooglePurchaseContext } from '@/lib/googleAttribution';
+import { googleCommerceValue, productToGoogleCommerceItem, publishGoogleCommerceEvent } from '@/lib/googleCommerce';
 import { clearCheckoutDraft, readCheckoutDraft, saveCheckoutDraft } from '@/lib/checkoutDraft';
 import { loadCashfree, launchCashfree } from '@/lib/onlinePayment';
 import { useCheckoutFollowups } from '@/hooks/useCheckoutFollowups';
@@ -22,7 +23,7 @@ import { useCheckoutFollowups } from '@/hooks/useCheckoutFollowups';
 const steps = ['Address', 'Payment', 'Done'];
 const DEFAULT_FREE_SHIPPING_THRESHOLD = 299;
 const CHECKOUT_IDEMPOTENCY_STORAGE_KEY = 'brajmart-checkout-idempotency';
-const INITIATE_CHECKOUT_TRACKING_STORAGE_KEY = 'brajmart-initiate-checkout-tracked';
+const INITIATE_CHECKOUT_TRACKING_STORAGE_KEY = 'brajmart-ga-begin-checkout-tracked-v2';
 type ServiceabilityState = { pincode: string; serviceable: boolean; codAvailable: boolean; manualReview?: boolean; message?: string };
 type DeliveryCheckResponse = Partial<Omit<ServiceabilityState, 'pincode'>>;
 type PincodeLookupResponse = Array<{
@@ -173,6 +174,9 @@ const CheckoutPage = () => {
   const [cartReminderConsent, setCartReminderConsent] = useState(false);
   const [offerEmailConsent, setOfferEmailConsent] = useState(false);
   const [whatsappFollowupConsent, setWhatsappFollowupConsent] = useState(false);
+  const trackedCheckoutEvents = useRef(new Set<string>());
+  const readyShippingSignature = useRef('');
+  const readyPaymentSignature = useRef('');
 
   const freeShippingThreshold = Number(settings.freeShippingThreshold) > 0 ? Number(settings.freeShippingThreshold) : DEFAULT_FREE_SHIPPING_THRESHOLD;
   const { shippingFee } = settings;
@@ -311,7 +315,7 @@ const CheckoutPage = () => {
     setCheckoutValidationError('');
   }, [couponItemSignature]);
 
-  const checkoutItemsPayload = (): PersistedProductInterestItem[] => items.map((i) => ({
+  const checkoutItemsPayload = useCallback((): PersistedProductInterestItem[] => items.map((i) => ({
     productId: i.product.id,
     name: i.product.name,
     image: i.product.image,
@@ -320,7 +324,7 @@ const CheckoutPage = () => {
     selectedSize: i.product.selectedSize,
     selectedPieces: i.product.selectedPieces,
     selectedAttributes: i.product.selectedAttributes,
-  }));
+  })), [items]);
 
   const followups = useCheckoutFollowups({
     email: effectiveEmail,
@@ -329,7 +333,7 @@ const CheckoutPage = () => {
     consent: { cartReminder: cartReminderConsent, offerEmail: offerEmailConsent, whatsappFollowup: whatsappFollowupConsent },
   }, items.length > 0 && step < 2 && !processing);
 
-  const checkoutMetaParams = () => ({
+  const checkoutMetaParams = useCallback(() => ({
     content_ids: items.map((i) => String(i.product.id || i.product.slug || i.product.name)),
     content_type: 'product',
     contents: items.map((i) => ({
@@ -339,37 +343,66 @@ const CheckoutPage = () => {
     })),
     num_items: items.reduce((sum, i) => sum + (Number(i.quantity) || 1), 0),
     value: grandTotal,
-  });
+  }), [grandTotal, items]);
+
+  const commerceItems = useMemo(() => items.map((item) => productToGoogleCommerceItem(item.product, item.quantity)), [items]);
+  const commerceValue = googleCommerceValue(commerceItems);
+  const commerceSignature = JSON.stringify(commerceItems);
+
+  const publishCheckoutMetaEvent = useCallback((key: string, eventName: 'InitiateCheckout' | 'AddPaymentInfo') => {
+    if (trackedCheckoutEvents.current.has(key)) return false;
+    let alreadyStored = false;
+    try { alreadyStored = sessionStorage.getItem(key) === commerceSignature; } catch { /* Optional analytics storage. */ }
+    if (alreadyStored) {
+      trackedCheckoutEvents.current.add(key);
+      return false;
+    }
+    const eventId = trackMetaPixelEvent(eventName, checkoutMetaParams(), {
+      ecommerceItems: commerceItems,
+      ecommerceValue: commerceValue,
+      ...(eventName === 'AddPaymentInfo' ? { googlePaymentType: wantsCodService ? 'cash_on_delivery' : 'cashfree' } : {}),
+    });
+    if (!eventId) return false;
+    trackedCheckoutEvents.current.add(key);
+    try { sessionStorage.setItem(key, commerceSignature); } catch { /* Tracking must not block checkout. */ }
+    return true;
+  }, [checkoutMetaParams, commerceItems, commerceSignature, commerceValue, wantsCodService]);
+
+  const publishShippingInfo = useCallback(() => {
+    if (!readyShippingSignature.current || !readyShippingSignature.current.includes(commerceSignature)
+      || trackedCheckoutEvents.current.has(readyShippingSignature.current)) return;
+    const key = readyShippingSignature.current;
+    if (publishGoogleCommerceEvent('add_shipping_info', {
+      currency: 'INR',
+      value: commerceValue,
+      items: commerceItems,
+    })) trackedCheckoutEvents.current.add(key);
+  }, [commerceItems, commerceSignature, commerceValue]);
+
+  const publishReadyPaymentInfo = useCallback(() => {
+    const key = readyPaymentSignature.current;
+    if (key && key.includes(commerceSignature)) publishCheckoutMetaEvent(key, 'AddPaymentInfo');
+  }, [commerceSignature, publishCheckoutMetaEvent]);
+
+  const trackBeginCheckout = useCallback(() => {
+    publishCheckoutMetaEvent(`${INITIATE_CHECKOUT_TRACKING_STORAGE_KEY}:${commerceSignature}`, 'InitiateCheckout');
+  }, [commerceSignature, publishCheckoutMetaEvent]);
 
   useEffect(() => {
     if (!items.length || step >= 2 || grandTotal <= 0) return;
+    trackBeginCheckout();
+    window.addEventListener('brajmart:consent-updated', trackBeginCheckout);
+    return () => window.removeEventListener('brajmart:consent-updated', trackBeginCheckout);
+  }, [grandTotal, items.length, step, trackBeginCheckout]);
 
-    const checkoutSignature = JSON.stringify({
-      items: items.map((i) => ({
-        id: String(i.product.id || i.product.slug || i.product.name),
-        quantity: Number(i.quantity) || 1,
-        price: Number(i.product.price) || 0,
-        selectedSize: i.product.selectedSize || '',
-        selectedPieces: i.product.selectedPieces || '',
-        selectedAttributes: i.product.selectedAttributes || {},
-      })),
-      value: grandTotal,
-    });
-
-    try {
-      if (sessionStorage.getItem(INITIATE_CHECKOUT_TRACKING_STORAGE_KEY) === checkoutSignature) return;
-      sessionStorage.setItem(INITIATE_CHECKOUT_TRACKING_STORAGE_KEY, checkoutSignature);
-    } catch {
-      // Tracking should still run if storage is unavailable.
-    }
-
-    trackMetaPixelEvent('InitiateCheckout', checkoutMetaParams(), {
-      userData: {
-        email: effectiveEmail,
-        phone: billingAddress.mobile || shippingAddress.mobile,
-      },
-    });
-  }, [billingAddress.mobile, effectiveEmail, grandTotal, items, shippingAddress.mobile, step]);
+  useEffect(() => {
+    const trackReadyCheckoutSteps = () => {
+      publishShippingInfo();
+      publishReadyPaymentInfo();
+    };
+    window.addEventListener('brajmart:consent-updated', trackReadyCheckoutSteps);
+    return () => window.removeEventListener('brajmart:consent-updated', trackReadyCheckoutSteps);
+  }, [publishReadyPaymentInfo, publishShippingInfo]);
 
   const runCheckoutValidation = async (mode: 'silent' | 'submit' = 'submit') => {
     setCheckoutValidating(true);
@@ -414,7 +447,7 @@ const CheckoutPage = () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [couponItemSignature, shippingFee, freeShippingThreshold]);
+  }, [checkoutItemsPayload, couponItemSignature, freeShippingThreshold, items.length, shippingFee]);
 
   const applyCheckoutUpdates = () => {
     if (!checkoutValidation) return;
@@ -655,8 +688,7 @@ const CheckoutPage = () => {
     }
   };
 
-  const checkoutMetaContext = () =>
-    getMetaAttributionContext(isAuthenticated && user?.id ? `user:${user.id}` : effectiveEmail);
+  const checkoutMetaContext = () => getMetaAttributionContext();
 
   const verifyDeliveryPincode = async () => {
     const pincode = String(effectiveShipping.pincode || '').trim();
@@ -815,15 +847,10 @@ const CheckoutPage = () => {
       return;
     }
 
-    trackMetaPixelEvent('AddPaymentInfo', {
-      ...checkoutMetaParams(),
-      payment_method: paymentMethod,
-    }, {
-      userData: {
-        email: effectiveEmail,
-        phone: billingAddress.mobile || shippingAddress.mobile,
-      },
-    });
+    readyShippingSignature.current = `brajmart-ga-add-shipping-info:${commerceSignature}:${wantsCodService ? 'cod' : 'online'}`;
+    readyPaymentSignature.current = `brajmart-ga-add-payment-info:${commerceSignature}:${wantsCodService ? 'cod' : 'online'}`;
+    publishShippingInfo();
+    publishReadyPaymentInfo();
 
     if (wantsCodService) {
       setProcessing(true);

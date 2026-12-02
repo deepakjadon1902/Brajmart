@@ -35,7 +35,13 @@ const PublicBreadcrumbs = () => {
           return (
             <li key={href} className="flex items-center gap-1.5">
               <ChevronRight size={12} aria-hidden="true" />
-              {current ? <span aria-current="page" className="text-foreground">{label}</span> : <Link to={href} className="hover:text-saffron">{label}</Link>}
+              {current ? (
+                <span aria-current="page" className="text-foreground">{label}</span>
+              ) : href === '/braj-darshan' ? (
+                <span className="text-muted-foreground">{label}</span>
+              ) : (
+                <Link to={href} className="hover:text-saffron">{label}</Link>
+              )}
             </li>
           );
         })}

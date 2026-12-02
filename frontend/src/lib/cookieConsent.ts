@@ -1,6 +1,13 @@
 const CONSENT_KEY = 'brajmart-cookie-consent';
 const CONSENT_VERSION = '2026-10';
+const ACCEPTED_COOKIE_VALUE = `accepted:${CONSENT_VERSION}`;
+const DISMISSED_COOKIE_VALUE = `dismissed:${CONSENT_VERSION}`;
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 180;
+
+type ConsentWindow = Window & {
+  __brajmartLoadMarketing?: () => void;
+  __brajmartRevokeMarketing?: () => void;
+};
 
 type ConsentRecord = {
   accepted: boolean;
@@ -29,22 +36,24 @@ const readStoredConsent = (): ConsentRecord | null => {
 };
 
 export const hasCookieConsent = () => {
-  const cookieValue = readCookie(CONSENT_KEY);
-  if (cookieValue === 'accepted') return true;
-
   const stored = readStoredConsent();
-  return Boolean(stored?.accepted && stored.version === CONSENT_VERSION);
+  if (stored) return Boolean(stored.accepted && stored.version === CONSENT_VERSION);
+  const cookieValue = readCookie(CONSENT_KEY);
+  if (cookieValue === ACCEPTED_COOKIE_VALUE) return true;
+  if (cookieValue === 'accepted' && !stored) return true;
+  return false;
 };
 
 export const hasSeenCookieNotice = () => {
   const cookieValue = readCookie(CONSENT_KEY);
-  if (cookieValue === 'accepted' || cookieValue === 'dismissed') return true;
+  if (cookieValue === ACCEPTED_COOKIE_VALUE || cookieValue === DISMISSED_COOKIE_VALUE) return true;
 
   const stored = readStoredConsent();
+  if ((cookieValue === 'accepted' || cookieValue === 'dismissed') && !stored) return true;
   return Boolean(stored?.version === CONSENT_VERSION && (stored.accepted || stored.dismissedAt));
 };
 
-const saveCookieNoticeChoice = (record: ConsentRecord, cookieValue: 'accepted' | 'dismissed') => {
+const saveCookieNoticeChoice = (record: ConsentRecord, cookieValue: string) => {
   if (typeof window === 'undefined') return;
 
   try {
@@ -63,7 +72,10 @@ export const acceptCookieConsent = () => {
     acceptedAt: new Date().toISOString(),
   };
 
-  saveCookieNoticeChoice(record, 'accepted');
+  saveCookieNoticeChoice(record, ACCEPTED_COOKIE_VALUE);
+  const consentWindow = window as ConsentWindow;
+  consentWindow.__brajmartLoadMarketing?.();
+  window.dispatchEvent(new window.Event('brajmart:consent-updated'));
 };
 
 export const dismissCookieNotice = () => {
@@ -73,5 +85,14 @@ export const dismissCookieNotice = () => {
     dismissedAt: new Date().toISOString(),
   };
 
-  saveCookieNoticeChoice(record, 'dismissed');
+  saveCookieNoticeChoice(record, DISMISSED_COOKIE_VALUE);
+  const consentWindow = window as ConsentWindow;
+  consentWindow.__brajmartRevokeMarketing?.();
+  window.dispatchEvent(new window.Event('brajmart:consent-updated'));
+};
+
+export const openCookiePreferences = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new window.Event('brajmart:open-cookie-preferences'));
+  }
 };
