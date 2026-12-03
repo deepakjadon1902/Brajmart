@@ -93,6 +93,7 @@ const BlogPage = () => {
       />
       <Navbar />
 
+      <main>
       <section className="relative bg-maroon-dark text-primary-foreground py-6 md:py-10">
         <div className="container mx-auto px-4 text-center">
           <ScrollReveal>
@@ -237,6 +238,7 @@ const BlogPage = () => {
           )}
         </div>
       </section>
+      </main>
 
       <Footer />
     </div>

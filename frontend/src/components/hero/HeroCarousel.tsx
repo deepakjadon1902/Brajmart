@@ -98,7 +98,7 @@ const HeroCarousel = () => {
     <section className="relative bg-background">
       <div className="relative w-full">
         <div className="relative overflow-hidden bg-brand-raised">
-          <div className={`relative h-[clamp(140px,41vw,178px)] w-full sm:aspect-[480/133] sm:h-auto sm:min-h-[260px] md:min-h-0 ${visibleSlide?.image ? '' : 'hidden sm:block'}`}>
+          <div className={`relative h-[clamp(140px,41vw,178px)] w-full sm:aspect-[480/133] sm:h-auto sm:min-h-[320px] md:min-h-[320px] xl:min-h-0 ${visibleSlide?.image ? '' : 'hidden sm:block'}`}>
             {visibleSlide?.image ? (
               <picture>
                 <source

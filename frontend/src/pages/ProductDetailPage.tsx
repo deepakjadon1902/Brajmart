@@ -56,7 +56,7 @@ const positiveNumber = (value: unknown, fallback: number) => {
 
 const cleanText = (value?: string) =>
   String(value || '')
-    .replaceAll(String.fromCharCode(0), '')
+    .split(String.fromCharCode(0)).join('')
     .replace(/\s+/g, ' ')
     .trim();
 

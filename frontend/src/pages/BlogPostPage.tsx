@@ -148,6 +148,7 @@ const BlogPostPage = () => {
       />
       <Navbar />
 
+      <main>
       <section className="relative bg-maroon-dark text-primary-foreground py-14 md:py-20">
         <div className="container mx-auto px-4">
           <Link to="/blog" className="inline-flex items-center gap-2 text-sm text-gold hover:underline mb-6">
@@ -157,7 +158,7 @@ const BlogPostPage = () => {
             <p className="text-gold font-cinzel tracking-[0.2em] text-xs mb-3">
               {post?.category || 'BrajMart'}
             </p>
-            <h1 className="font-cinzel text-3xl md:text-5xl font-bold mb-4">
+            <h1 className="font-cinzel text-3xl md:text-5xl font-bold mb-4 text-white">
               {postTitle || 'Blog Post'}
             </h1>
             {post?.excerpt && <p className="max-w-3xl text-base leading-relaxed text-primary-foreground/80">{post.excerpt}</p>}
@@ -221,6 +222,7 @@ const BlogPostPage = () => {
           )}
         </div>
       </section>
+      </main>
 
       <Footer />
     </div>

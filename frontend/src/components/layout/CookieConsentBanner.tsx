@@ -8,10 +8,11 @@ type CookieConsentBannerProps = {
 };
 
 const CookieConsentBanner = ({ onAccept }: CookieConsentBannerProps) => {
-  const [visible, setVisible] = useState(() => !hasSeenCookieNotice());
+  const [visible, setVisible] = useState(false);
   const location = useLocation();
 
   useEffect(() => {
+    setVisible(!hasSeenCookieNotice());
     const openPreferences = () => setVisible(true);
     window.addEventListener('brajmart:open-cookie-preferences', openPreferences);
     return () => window.removeEventListener('brajmart:open-cookie-preferences', openPreferences);

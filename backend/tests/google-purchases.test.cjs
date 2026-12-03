@@ -75,6 +75,7 @@ test('only a captured live payment sends the server-owned order and stable trans
   assert.equal(payload.events[0].params.value, 100);
   assert.equal(payload.events[0].params.shipping, 59);
   assert.equal(payload.events[0].params.order_total, 159);
+  assert.equal(payload.validation_behavior, undefined, 'strict validation belongs on the validation endpoint, not production collection');
   assert.equal(state.event.status, 'submitted');
   assert.ok(!JSON.stringify(payload).includes('isolated-secret'));
 });

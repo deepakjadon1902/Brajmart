@@ -105,7 +105,6 @@ export const sendVerifiedGooglePurchaseForOrder = async (orderId: string | numbe
   const payload = {
     client_id: context.client_id, timestamp_micros: Math.floor(eventTime * 1000),
     consent: { ad_user_data: 'DENIED', ad_personalization: 'DENIED' },
-    validation_behavior: 'ENFORCE_RECOMMENDATIONS',
     events: [{ name: 'purchase', params: { ...params, ...(Number.isSafeInteger(sessionId) && sessionId > 0 ? { session_id: sessionId } : {}), engagement_time_msec: 1 } }],
   };
   const eventKey = `${measurementId}:order:${orderId}`;

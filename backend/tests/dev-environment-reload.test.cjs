@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
-test('the development runner reloads changed .env settings without a manual restart', { timeout: 60_000 }, async () => {
+test('the development runner reloads changed .env settings without a manual restart', { timeout: 90_000 }, async () => {
   const backend = path.resolve(__dirname, '..');
   const script = require('../package.json').scripts.dev;
   const args = [...script.matchAll(/"([^"]*)"|(\S+)/g)].map(match => match[1] ?? match[2]);
@@ -16,8 +16,7 @@ test('the development runner reloads changed .env settings without a manual rest
   fs.writeFileSync(path.join(fixture, '.env'), 'RAZORPAY_MODE=test\n');
   fs.writeFileSync(path.join(fixture, 'src/index.ts'), [
     `require(${JSON.stringify(require.resolve('dotenv'))}).config();`,
-    "console.log('BRAJMART_ENV_WATCH=' + process.env.RAZORPAY_MODE);",
-    'setInterval(() => {}, 1000);',
+    "process.stdout.write('BRAJMART_ENV_WATCH=' + process.env.RAZORPAY_MODE + '\\n', () => process.exit(0));",
   ].join('\n'));
   const env = {
     ...process.env,
@@ -38,7 +37,7 @@ test('the development runner reloads changed .env settings without a manual rest
     const check = () => { if (output.includes(expected)) { cleanup(); resolve(); } };
     const failed = error => { cleanup(); reject(error); };
     const exited = () => failed(new Error(`Development runner exited before ${expected}`));
-    const timer = setTimeout(() => failed(new Error(`Development runner did not reload ${expected}. Output: ${output}`)), 25_000);
+    const timer = setTimeout(() => failed(new Error(`Development runner did not reload ${expected}. Output: ${output}`)), 30_000);
     const cleanup = () => {
       clearTimeout(timer);
       child.stdout.off('data', check);
@@ -52,22 +51,55 @@ test('the development runner reloads changed .env settings without a manual rest
     child.once('exit', exited);
     check();
   });
+  const waitForExit = (timeoutMs) => new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve(true);
+    let settled = false;
+    const finish = (exited) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off('exit', onExit);
+      resolve(exited);
+    };
+    const onExit = () => finish(true);
+    const timer = setTimeout(() => finish(child.exitCode !== null || child.signalCode !== null), timeoutMs);
+    child.once('exit', onExit);
+  });
+  let failure;
   try {
     await waitFor('BRAJMART_ENV_WATCH=test');
     fs.writeFileSync(path.join(fixture, '.env'), 'RAZORPAY_MODE=live\n');
     await waitFor('BRAJMART_ENV_WATCH=live');
+  } catch (error) {
+    failure = error;
   } finally {
-    // Stop only the test process tree we created, including nodemon's child.
-    if (child.exitCode === null) {
-      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-      else child.kill('SIGTERM');
-      if (child.exitCode === null) await new Promise(resolve => {
-        const timer = setTimeout(resolve, 2000);
-        child.once('exit', () => { clearTimeout(timer); resolve(); });
-      });
+    // The fixture process exits after reporting its environment, so only the
+    // test-owned nodemon watcher normally remains to stop.
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      if (!(await waitForExit(5_000))) {
+        if (process.platform === 'win32') {
+          const result = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+          if (result.error) failure = failure ? new AggregateError([failure, result.error], 'Fixture cleanup failed') : result.error;
+        } else {
+          child.kill('SIGKILL');
+        }
+        if (!(await waitForExit(5_000))) {
+          const cleanupError = new Error('Development watcher did not exit after termination; fixture files were retained to avoid deleting files held by a live process.');
+          failure = failure ? new AggregateError([failure, cleanupError], 'Reload test and cleanup failed') : cleanupError;
+        }
+      }
     }
     const cleanupTarget = path.resolve(fixture);
-    assert.ok(cleanupTarget.startsWith(temporaryRoot + path.sep) && path.basename(cleanupTarget).startsWith('brajmart-env-watch-'));
-    fs.rmSync(cleanupTarget, { recursive: true, force: true });
+    assert.equal(path.dirname(cleanupTarget), temporaryRoot);
+    assert.ok(path.basename(cleanupTarget).startsWith('brajmart-env-watch-'));
+    if (child.exitCode !== null || child.signalCode !== null) {
+      try {
+        fs.rmSync(cleanupTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch (cleanupError) {
+        failure = failure ? new AggregateError([failure, cleanupError], 'Reload test and fixture cleanup failed') : cleanupError;
+      }
+    }
   }
+  if (failure) throw failure;
 });

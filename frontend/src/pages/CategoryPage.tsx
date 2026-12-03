@@ -104,6 +104,7 @@ const CategoryPage = () => {
       <Navbar />
       <CategoryNavbar />
 
+      <main>
       {/* Header */}
       <div className="bg-pearl border-b border-border">
         <div className="container mx-auto px-4 py-8">
@@ -201,6 +202,7 @@ const CategoryPage = () => {
           />
         )}
       </div>
+      </main>
       <Footer />
     </div>
   );
