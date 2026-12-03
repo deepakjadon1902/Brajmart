@@ -32,6 +32,7 @@ import recommendationRoutes from './routes/recommendations';
 import bundleRoutes from './routes/bundles';
 import metaConversionRoutes from './routes/metaConversions';
 import emailFollowupRoutes from './routes/emailFollowups';
+import consentRoutes from './routes/consent';
 import { isDbConnected, dbQuery } from './lib/db';
 import { isCorsOriginAllowed, resolveCorsOrigins, resolveSiteUrl } from './lib/environmentOrigins';
 
@@ -207,6 +208,7 @@ app.use('/api/recommendations', recommendationRoutes);
 app.use('/api/bundles', bundleRoutes);
 app.use('/api/meta/conversions', metaConversionRoutes);
 app.use('/api/email-followups', emailFollowupRoutes);
+app.use('/api/consent', consentRoutes);
 
 app.get('/api/health', (_req: Request, res: Response) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
 

@@ -1,4 +1,5 @@
 import { hasCookieConsent } from './cookieConsent';
+import { waitForAnalyticsConsentGrant } from './analyticsConsentGrant';
 
 export const GOOGLE_MEASUREMENT_ID = 'G-CWTBY3XKNW';
 type GoogleContext = { measurementId: string; analyticsConsent: boolean; clientId?: string; sessionId?: string };
@@ -7,6 +8,7 @@ export const getGooglePurchaseContext = async (): Promise<GoogleContext> => {
   const measurementId = import.meta.env.VITE_GA4_MEASUREMENT_ID || GOOGLE_MEASUREMENT_ID;
   const base = { measurementId, analyticsConsent: hasCookieConsent() };
   if (!base.analyticsConsent || typeof window === 'undefined') return base;
+  if (!(await waitForAnalyticsConsentGrant())) return base;
   const gtag = (window as Window & { gtag?: (...args: unknown[]) => void }).gtag;
   if (typeof gtag !== 'function') return base;
   const get = (field: string) => new Promise<string>((resolve) => {

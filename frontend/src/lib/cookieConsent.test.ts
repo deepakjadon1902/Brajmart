@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { issueAnalyticsConsentGrant, revokeAnalyticsConsentGrant } from './analyticsConsentGrant';
 import {
   acceptCookieConsent,
   dismissCookieNotice,
@@ -7,11 +8,18 @@ import {
   openCookiePreferences,
 } from './cookieConsent';
 
+vi.mock('./analyticsConsentGrant', () => ({
+  issueAnalyticsConsentGrant: vi.fn(),
+  revokeAnalyticsConsentGrant: vi.fn(),
+  retryPendingAnalyticsConsentRevocation: vi.fn(),
+}));
+
 const KEY = 'brajmart-cookie-consent';
-const VERSION = '2026-10';
+const VERSION = '2026-12';
 
 beforeEach(() => {
   localStorage.clear();
+  vi.clearAllMocks();
   document.cookie = `${KEY}=; path=/; max-age=0`;
   delete (window as Window & { __brajmartLoadMarketing?: () => void }).__brajmartLoadMarketing;
   delete (window as Window & { __brajmartRevokeMarketing?: () => void }).__brajmartRevokeMarketing;
@@ -25,6 +33,7 @@ it('grants optional consent and starts the marketing loader', () => {
   acceptCookieConsent();
   expect(hasCookieConsent()).toBe(true);
   expect(load).toHaveBeenCalledOnce();
+  expect(issueAnalyticsConsentGrant).toHaveBeenCalledOnce();
   expect(updated).toHaveBeenCalledOnce();
 });
 
@@ -35,6 +44,7 @@ it('withdraws consent and invokes marketing revocation', () => {
   expect(hasCookieConsent()).toBe(false);
   expect(hasSeenCookieNotice()).toBe(true);
   expect(revoke).toHaveBeenCalledOnce();
+  expect(revokeAnalyticsConsentGrant).toHaveBeenCalledOnce();
 });
 
 it('opens cookie preferences from another page control', () => {
@@ -50,4 +60,10 @@ it('requires the current consent version and lets stored refusal override a stal
   expect(hasCookieConsent()).toBe(false);
   localStorage.setItem(KEY, JSON.stringify({ accepted: true, version: 'old-version' }));
   expect(hasCookieConsent()).toBe(false);
+});
+
+it('requires a fresh explicit choice for legacy unversioned acceptance', () => {
+  document.cookie = `${KEY}=accepted; path=/`;
+  expect(hasCookieConsent()).toBe(false);
+  expect(hasSeenCookieNotice()).toBe(false);
 });

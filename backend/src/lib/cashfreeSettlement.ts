@@ -6,6 +6,7 @@ import { parseJson } from './dbHelpers';
 import { convertReservationToSale, releaseInventoryForOrder } from './inventory';
 import { markCouponUsed } from './orderPricing';
 import { sendPaymentOutcomeNotices } from './paymentNotices';
+import { sendVerifiedGooglePurchaseForOrder } from './googlePurchases';
 
 const settleCashfree = async (token: string, status: 'paid' | 'failed', paymentId?: string) => {
   const changed = await withDbTransaction(async (connection) => {
@@ -48,6 +49,9 @@ const settleCashfree = async (token: string, status: 'paid' | 'failed', paymentI
 
   if (!changed) return;
   if (status === 'paid') void cancelCartRemindersForOrder(changed.order.customer_email).catch(() => {});
+  if (status === 'paid') {
+    void sendVerifiedGooglePurchaseForOrder(changed.order.id, paymentId || token, token).catch(() => {});
+  }
   void sendPaymentOutcomeNotices(changed.order, status, paymentId || token, 'Cashfree', changed.amount).catch((error) => {
     console.error('Cashfree payment notice could not be prepared:', error instanceof Error ? error.message : error);
   });

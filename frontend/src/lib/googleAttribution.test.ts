@@ -3,6 +3,7 @@ import { hasCookieConsent } from './cookieConsent';
 import { getGooglePurchaseContext } from './googleAttribution';
 
 vi.mock('./cookieConsent', () => ({ hasCookieConsent: vi.fn() }));
+vi.mock('./analyticsConsentGrant', () => ({ waitForAnalyticsConsentGrant: vi.fn(async () => true) }));
 type GoogleWindow = Window & { gtag?: (...args: unknown[]) => void };
 beforeEach(() => { vi.mocked(hasCookieConsent).mockReturnValue(true); delete (window as GoogleWindow).gtag; });
 afterEach(() => { vi.useRealTimers(); delete (window as GoogleWindow).gtag; });
@@ -13,7 +14,7 @@ it('uses the real SDK client and session identifiers after consent', async () =>
 it('does not read analytics identifiers without consent', async () => {
   vi.mocked(hasCookieConsent).mockReturnValue(false);
   const gtag = vi.fn(); (window as GoogleWindow).gtag = gtag;
-  expect((await getGooglePurchaseContext()).analyticsConsent).toBe(false);
+  expect(await getGooglePurchaseContext()).toEqual({ measurementId: 'G-CWTBY3XKNW', analyticsConsent: false });
   expect(gtag).not.toHaveBeenCalled();
 });
 it('does not invent a client ID when the SDK is unavailable', async () => {

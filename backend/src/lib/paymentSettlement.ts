@@ -7,6 +7,21 @@ import { capturePurchaseOrderContext, sendVerifiedPurchaseForOrder } from './pur
 import { verifyCapturedRazorpayPayment } from './razorpayVerification';
 import { sendPaymentOutcomeNotices } from './paymentNotices';
 
+const queueVerifiedPurchaseTracking = (
+  orderId: string | number,
+  paymentId?: string,
+  statusToken?: string,
+  context?: unknown,
+  req?: Parameters<typeof capturePurchaseOrderContext>[2],
+) => {
+  void Promise.resolve().then(async () => {
+    if (context || req) await capturePurchaseOrderContext(orderId, context, req);
+    await sendVerifiedPurchaseForOrder(orderId, paymentId, statusToken);
+  }).catch(() => {
+    console.error('Verified purchase analytics processing failed; payment settlement is unaffected.');
+  });
+};
+
 const markCheckoutSessionStatus = async (paymentToken: string, status: 'paid' | 'failed') => {
   await dbExecute(
     'UPDATE checkout_sessions SET status = ?, updated_at = NOW() WHERE payment_token = ?',
@@ -84,10 +99,15 @@ export const updateOrderForPayment = async (params: {
     if (params.status === 'paid') {
       const paidOrderRows = await dbQuery<any>('SELECT customer_email FROM orders WHERE id = ? LIMIT 1', [statusRow.order_id]);
       await cancelCartRemindersForOrder(paidOrderRows[0]?.customer_email).catch(() => {});
-      if (params.metaContext || params.request) await capturePurchaseOrderContext(statusRow.order_id, params.metaContext, params.request);
       // A duplicate signed callback is also a safe retry after a provider outage.
       // Each provider reserves the stable order ID before sending again.
-      void sendVerifiedPurchaseForOrder(statusRow.order_id, params.paymentId || statusRow.payment_id, params.token);
+      queueVerifiedPurchaseTracking(
+        statusRow.order_id,
+        params.paymentId || statusRow.payment_id,
+        params.token,
+        params.metaContext,
+        params.request,
+      );
     }
     return { orderId: statusRow.order_id, paymentId: params.paymentId || statusRow.payment_id || params.token, status: params.status };
   }
@@ -149,12 +169,7 @@ export const updateOrderForPayment = async (params: {
   await sendPaymentOutcomeNotices(orderRow, params.status, transactionId, statusRow.method || provider, Number(statusRow.amount || orderRow.total || 0));
 
   if (params.status === 'paid') {
-    if (params.metaContext || params.request) {
-      await capturePurchaseOrderContext(statusRow.order_id, params.metaContext, params.request).catch(() => {});
-    }
-    sendVerifiedPurchaseForOrder(statusRow.order_id, transactionId, params.token).catch((err) => {
-      console.error('Meta verified Purchase event failed:', err);
-    });
+    queueVerifiedPurchaseTracking(statusRow.order_id, transactionId, params.token, params.metaContext, params.request);
   }
 
   return { orderId: statusRow.order_id, paymentId: transactionId, status: params.status };

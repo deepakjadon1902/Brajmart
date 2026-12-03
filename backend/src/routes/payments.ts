@@ -12,6 +12,7 @@ import { resolveRazorpayCredentials } from '../lib/razorpayEnvironment';
 import { verifyPayUTransaction } from '../lib/payu';
 import { updateOrderForPayment } from '../lib/paymentSettlement';
 import { reconcileCashfreeToken } from '../lib/cashfreeSettlement';
+import { sendVerifiedGooglePurchaseForOrder } from '../lib/googlePurchases';
 
 const router = Router();
 
@@ -590,6 +591,8 @@ router.post('/admin/cod-paid/:orderId', auth, adminOnly, async (req, res) => {
       [orderId]
     );
     if (paidRows[0]) {
+      const paidTransactionId = String(paidRows[0].transaction_id || '');
+      void sendVerifiedGooglePurchaseForOrder(orderId, paidTransactionId, paidTransactionId).catch(() => {});
       return res.json({ ok: true, orderId, status: 'paid', alreadyPaid: true, payment: mapPaymentRow(paidRows[0]) });
     }
 
@@ -634,6 +637,7 @@ router.post('/admin/cod-paid/:orderId', auth, adminOnly, async (req, res) => {
       method,
       customerEmail: orderRow.customer_email,
     }).catch(() => {});
+    void sendVerifiedGooglePurchaseForOrder(orderId, transactionId, transactionId).catch(() => {});
 
     return res.json({ ok: true, orderId, status: 'paid', paymentId: transactionId, payment: refreshedRows[0] ? mapPaymentRow(refreshedRows[0]) : undefined });
   } catch (err: any) {
@@ -677,6 +681,10 @@ router.get('/status/:token', async (req, res) => {
       } catch {
         // ignore reconciliation errors; fall back to current stored status
       }
+    }
+
+    if (String(current.status) === 'paid' && String(current.method || '').toLowerCase() === 'cashfree') {
+      void sendVerifiedGooglePurchaseForOrder(current.order_id, current.payment_id || undefined, current.token).catch(() => {});
     }
 
     res.json(await mapPaymentStatusForClient(current));

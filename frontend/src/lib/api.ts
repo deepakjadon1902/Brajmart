@@ -35,6 +35,7 @@ type RequestOptions = {
   body?: unknown;
   headers?: Record<string, string>;
   cache?: RequestCache;
+  credentials?: RequestCredentials;
 };
 
 export const getAuthToken = () => {
@@ -69,6 +70,7 @@ const getJson = async <T>(path: string, options: RequestOptions = {}): Promise<T
     res = await fetch(`${API_BASE}${path}`, {
       method: options.method || 'GET',
       cache: options.cache,
+      credentials: options.credentials,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -156,7 +158,7 @@ export type CashfreeCheckoutSession = {
 };
 
 export const createCashfreeOrder = (payload: OnlineCheckoutPayload) =>
-  getJson<CheckoutReference & (CashfreeCheckoutSession | { showStatus: true })>('/cashfree/create-order', { method: 'POST', body: payload });
+  getJson<CheckoutReference & (CashfreeCheckoutSession | { showStatus: true })>('/cashfree/create-order', { method: 'POST', body: payload, credentials: 'include' });
 
 export const resumeCashfreeCheckout = (token: string) =>
   getJson<CashfreeCheckoutSession>('/cashfree/resume', { method: 'POST', body: { token } });
@@ -504,7 +506,7 @@ export const fetchOrderInvoiceManifest = (signal?: AbortSignal, filters: AdminOr
 export const updateOrderStatus = (id: string, payload: { status?: string; note?: string; shippingService?: string; trackingId?: string | null }) =>
   getJson<Record<string, any>>(`/orders/${id}/status`, { method: 'PUT', body: payload });
 export const createOrder = (payload: Record<string, unknown>) =>
-  getJson('/orders', { method: 'POST', body: payload });
+  getJson('/orders', { method: 'POST', body: payload, credentials: 'include' });
 export const trackOrder = (orderId: string | number) =>
   getJson(`/orders/track/${orderId}`);
 export const trackOrderById = (trackingId: string) =>

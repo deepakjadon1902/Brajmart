@@ -1,5 +1,7 @@
+import { issueAnalyticsConsentGrant, retryPendingAnalyticsConsentRevocation, revokeAnalyticsConsentGrant } from './analyticsConsentGrant';
+
 const CONSENT_KEY = 'brajmart-cookie-consent';
-const CONSENT_VERSION = '2026-10';
+const CONSENT_VERSION = '2026-12';
 const ACCEPTED_COOKIE_VALUE = `accepted:${CONSENT_VERSION}`;
 const DISMISSED_COOKIE_VALUE = `dismissed:${CONSENT_VERSION}`;
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 180;
@@ -37,10 +39,14 @@ const readStoredConsent = (): ConsentRecord | null => {
 
 export const hasCookieConsent = () => {
   const stored = readStoredConsent();
-  if (stored) return Boolean(stored.accepted && stored.version === CONSENT_VERSION);
+  if (stored) {
+    const accepted = Boolean(stored.accepted && stored.version === CONSENT_VERSION);
+    if (!accepted) void retryPendingAnalyticsConsentRevocation();
+    return accepted;
+  }
   const cookieValue = readCookie(CONSENT_KEY);
   if (cookieValue === ACCEPTED_COOKIE_VALUE) return true;
-  if (cookieValue === 'accepted' && !stored) return true;
+  void retryPendingAnalyticsConsentRevocation();
   return false;
 };
 
@@ -49,7 +55,7 @@ export const hasSeenCookieNotice = () => {
   if (cookieValue === ACCEPTED_COOKIE_VALUE || cookieValue === DISMISSED_COOKIE_VALUE) return true;
 
   const stored = readStoredConsent();
-  if ((cookieValue === 'accepted' || cookieValue === 'dismissed') && !stored) return true;
+  if (cookieValue === 'dismissed' && !stored) return true;
   return Boolean(stored?.version === CONSENT_VERSION && (stored.accepted || stored.dismissedAt));
 };
 
@@ -73,6 +79,7 @@ export const acceptCookieConsent = () => {
   };
 
   saveCookieNoticeChoice(record, ACCEPTED_COOKIE_VALUE);
+  void issueAnalyticsConsentGrant();
   const consentWindow = window as ConsentWindow;
   consentWindow.__brajmartLoadMarketing?.();
   window.dispatchEvent(new window.Event('brajmart:consent-updated'));
@@ -86,6 +93,7 @@ export const dismissCookieNotice = () => {
   };
 
   saveCookieNoticeChoice(record, DISMISSED_COOKIE_VALUE);
+  void revokeAnalyticsConsentGrant();
   const consentWindow = window as ConsentWindow;
   consentWindow.__brajmartRevokeMarketing?.();
   window.dispatchEvent(new window.Event('brajmart:consent-updated'));

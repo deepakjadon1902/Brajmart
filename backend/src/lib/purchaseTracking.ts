@@ -3,7 +3,7 @@ import { captureMetaOrderContext, sendVerifiedMetaPurchaseForOrder } from '../ro
 import { captureGoogleOrderContext, sendVerifiedGooglePurchaseForOrder } from './googlePurchases';
 
 export const capturePurchaseOrderContext = async (orderId: string | number, context: unknown, req?: Request) => {
-  await Promise.allSettled([captureMetaOrderContext(orderId, context, req), captureGoogleOrderContext(orderId, context)]);
+  await Promise.allSettled([captureMetaOrderContext(orderId, context, req), captureGoogleOrderContext(orderId, context, req)]);
 };
 
 // Provider failures must not prevent a verified payment from confirming an order.
