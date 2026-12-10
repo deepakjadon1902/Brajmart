@@ -124,6 +124,13 @@ excluded from revenue; COD awaiting collection excludes cancelled, RTO and
 refunded orders. Paid COD uses the existing admin **Mark collected** action.
 No schema migration is needed.
 
+## Meta Purchase tracking
+
+Apply [`sql/migrate_meta_purchase_tracking.sql`](sql/migrate_meta_purchase_tracking.sql)
+to the application database when provisioning Meta Purchase tracking. The migration
+creates the order context and event deduplication tables if they are missing.
+Cashfree and historical Razorpay orders use these tables after payment verification.
+
 ## Render production TypeScript builds
 
 This backend compiles during `postinstall`. With `NODE_ENV=production`, npm

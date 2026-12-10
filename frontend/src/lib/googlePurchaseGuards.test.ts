@@ -2,15 +2,17 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { renderTrackingHtml } from '../../scripts/render-tracking-html';
+import { consentVersion } from '../../tracking-config.json';
 
-const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+const html = renderTrackingHtml(readFileSync(resolve(process.cwd(), 'index.html'), 'utf8'), { ga4MeasurementId: '' });
 let dom: JSDOM;
 let fetchSpy: ReturnType<typeof vi.fn>;
 let beaconSpy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   dom = new JSDOM(html, { url: 'https://www.brajmart.com/thank-you?orderId=999', runScripts: 'outside-only' });
-  dom.window.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: '2026-10' }));
-  dom.window.document.cookie = 'brajmart-cookie-consent=accepted:2026-10; path=/';
+  dom.window.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: consentVersion }));
+  dom.window.document.cookie = `brajmart-cookie-consent=accepted:${consentVersion}; path=/`;
   fetchSpy = vi.fn().mockResolvedValue({ ok: true }); beaconSpy = vi.fn().mockReturnValue(true);
   dom.window.fetch = fetchSpy; dom.window.Response = Response; dom.window.navigator.sendBeacon = beaconSpy;
   dom.window.console.warn = vi.fn();
@@ -56,6 +58,24 @@ it('blocks Google purchase fetch, beacon, Request bodies and server-only MP from
   await dom.window.fetch('https://www.googleadservices.com/pagead/conversion/17517087439/?label=al0OCM6NiK8cEM-V5qBB');
   expect(fetchSpy).not.toHaveBeenCalled(); expect(beaconSpy).not.toHaveBeenCalled();
   await dom.window.fetch('/api/payments/status/order_Real');
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+it('blocks Google requests that carry private storefront URLs in the query or a batch', async () => {
+  const search = 'https://www.brajmart.com/search?q=private-query';
+  const ads = new URL('https://www.google.com/pagead/viewthroughconversion/17517087439/');
+  ads.searchParams.set('url', search);
+  await dom.window.fetch(ads.toString());
+  const source = new URLSearchParams({ en: 'page_view', dl: 'https://www.brajmart.com/privacy-policy' });
+  const referrer = new URLSearchParams({ en: 'page_view', dr: search });
+  const collector = 'https://analytics.google.com/g/collect';
+  await dom.window.fetch(collector, { method: 'POST', body: `${source}\n${referrer}` });
+  dom.window.navigator.sendBeacon(collector, referrer);
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(beaconSpy).not.toHaveBeenCalled();
+
+  dom.window.history.pushState({}, '', '/search?q=private-query');
+  await dom.window.fetch(collector, { method: 'POST', body: source });
+  await dom.window.fetch(collector);
   expect(fetchSpy).toHaveBeenCalledTimes(1);
 });
 it('keeps the conflicting legacy container disabled by default and removes unguarded noscript tracking', () => {

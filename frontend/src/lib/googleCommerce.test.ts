@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { hasCookieConsent } from './cookieConsent';
+import { GOOGLE_MEASUREMENT_ID } from './googleAttribution';
 import {
   publishGoogleCommerceEvent,
   publishGoogleCommerceIntent,
@@ -38,7 +39,7 @@ it('publishes GA4 ecommerce items through gtag with safe item fields and no PII'
     currency: 'INR', value: 200, items: [{
       item_id: '101', item_name: 'Tulsi Mala', item_category: 'Mala', item_variant: '8 mm',
       price: 100, quantity: 2,
-    }], event_id: 'event-1',
+    }], event_id: 'event-1', send_to: GOOGLE_MEASUREMENT_ID,
   });
 });
 
@@ -98,5 +99,6 @@ it('omits query-bearing sensitive and admin page views and emits a clean public 
     page_path: '/product/tulsi-mala',
     page_location: `${window.location.origin}/product/tulsi-mala`,
     page_title: 'Tulsi Mala',
+    send_to: GOOGLE_MEASUREMENT_ID,
   });
 });

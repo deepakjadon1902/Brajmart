@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { getMetaAttributionContext, productToMetaPixelParams, toPositiveMetaValue, trackMetaPixelEvent } from './metaPixel';
 import type { Product } from '@/types/product';
+import trackingConfig from '../../tracking-config.json';
+
+const { metaPixelId } = trackingConfig;
 
 const consentMock = vi.hoisted(() => ({ hasCookieConsent: vi.fn(() => true) }));
 vi.mock('./cookieConsent', () => consentMock);
@@ -44,7 +47,7 @@ describe('metaPixel', () => {
   it('does not send invalid value fields to Meta Pixel', () => {
     trackMetaPixelEvent('AddToCart', { value: 0, currency: 'INR' });
 
-    expect(window.fbq).toHaveBeenCalledWith('track', 'AddToCart', { currency: 'INR' }, expect.objectContaining({
+    expect(window.fbq).toHaveBeenCalledWith('trackSingle', metaPixelId, 'AddToCart', { currency: 'INR' }, expect.objectContaining({
       eventID: expect.stringContaining('brajmart.AddToCart.'),
     }));
   });
@@ -74,7 +77,7 @@ describe('metaPixel', () => {
       userData: { email: 'person@example.com', phone: '+911234567890' },
     });
 
-    expect(window.fbq).toHaveBeenCalledWith('track', 'Search', {
+    expect(window.fbq).toHaveBeenCalledWith('trackSingle', metaPixelId, 'Search', {
       currency: 'INR',
       content_type: 'product',
     }, expect.any(Object));
@@ -90,7 +93,7 @@ describe('metaPixel', () => {
   it('sends valid value fields as numbers to Meta Pixel', () => {
     trackMetaPixelEvent('AddToCart', { value: '9.90' });
 
-    expect(window.fbq).toHaveBeenCalledWith('track', 'AddToCart', {
+    expect(window.fbq).toHaveBeenCalledWith('trackSingle', metaPixelId, 'AddToCart', {
       currency: 'INR',
       value: 9.9,
     }, expect.objectContaining({
@@ -125,7 +128,7 @@ describe('metaPixel', () => {
   it('sends matching browser and server event IDs for deduplication', () => {
     const eventId = trackMetaPixelEvent('AddToCart', { content_ids: ['tilak-1'] });
 
-    expect(window.fbq).toHaveBeenCalledWith('track', 'AddToCart', expect.any(Object), { eventID: eventId });
+    expect(window.fbq).toHaveBeenCalledWith('trackSingle', metaPixelId, 'AddToCart', expect.any(Object), { eventID: eventId });
     expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/meta/conversions'), expect.objectContaining({
       method: 'POST',
       body: expect.stringContaining(`"eventId":"${eventId}"`),
@@ -154,7 +157,7 @@ describe('metaPixel', () => {
     trackMetaPixelEvent('AddToCart', productToMetaPixelParams(product(99)));
 
     expect(window.__brajmartLoadMarketing).toHaveBeenCalledOnce();
-    expect(fbq).toHaveBeenCalledWith('track', 'AddToCart', expect.objectContaining({
+    expect(fbq).toHaveBeenCalledWith('trackSingle', metaPixelId, 'AddToCart', expect.objectContaining({
       content_ids: ['tilak-1'],
       content_type: 'product',
       contents: [{ id: 'tilak-1', item_price: 99, quantity: 1 }],
@@ -211,7 +214,7 @@ describe('metaPixel', () => {
 
       expect(fallbackUrl.origin).toBe('https://www.facebook.com');
       expect(fallbackUrl.pathname).toBe('/tr');
-      expect(fallbackUrl.searchParams.get('id')).toBe('1824114108557446');
+      expect(fallbackUrl.searchParams.get('id')).toBe(metaPixelId);
       expect(fallbackUrl.searchParams.get('ev')).toBe('AddToCart');
       expect(fallbackUrl.searchParams.get('eid')).toBe(eventId);
       expect(fallbackUrl.searchParams.get('cd[currency]')).toBe('INR');
@@ -265,7 +268,7 @@ describe('metaPixel', () => {
       fallbackUrls.forEach((url) => {
         expect(url.origin).toBe('https://www.facebook.com');
         expect(url.pathname).toBe('/tr');
-        expect(url.searchParams.get('id')).toBe('1824114108557446');
+        expect(url.searchParams.get('id')).toBe(metaPixelId);
         expect(url.searchParams.get('cd[currency]')).toBe('INR');
         expect(url.searchParams.get('cd[value]')).toBe('99');
         expect(url.searchParams.get('cd[content_ids]')).toBe(JSON.stringify(['tilak-1']));

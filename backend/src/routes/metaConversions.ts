@@ -2,10 +2,11 @@ import express from 'express';
 import { dbExecute, dbQuery, isDbConnected } from '../lib/db';
 import { verifyCapturedRazorpayPayment } from '../lib/razorpayVerification';
 import { parseJson } from '../lib/dbHelpers';
+import { verifyCashfreePurchase } from '../lib/purchasePaymentVerification';
 
 const router = express.Router();
 
-const DEFAULT_PIXEL_ID = '1824114108557446';
+const META_PIXEL_ID = '1824114108557446';
 const DEFAULT_API_VERSION = 'v21.0';
 const DEFAULT_SITE_URL = 'https://www.brajmart.com';
 
@@ -34,48 +35,6 @@ const SENSITIVE_ANALYTICS_FIELDS = new Set([
   'payment_method', 'payment_token', 'payment_type', 'phone', 'phone_number', 'postal_code',
   'query', 'shipping_address', 'search_string', 'user_agent', 'user_id', 'zip',
 ]);
-let metaEventSchemaReady: Promise<void> | null = null;
-
-const ensureMetaEventSchema = () => {
-  metaEventSchemaReady ||= (async () => {
-    await dbExecute(`
-      CREATE TABLE IF NOT EXISTS meta_conversion_events (
-        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-        event_id VARCHAR(190) NOT NULL,
-        event_name VARCHAR(80) NOT NULL,
-        order_id BIGINT UNSIGNED NULL,
-        status ENUM('pending','sent','failed','skipped') NOT NULL DEFAULT 'pending',
-        attempts INT NOT NULL DEFAULT 0,
-        last_error TEXT NULL,
-        response JSON NULL,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_meta_conversion_event_id (event_id),
-        KEY idx_meta_conversion_order_event (order_id, event_name),
-        KEY idx_meta_conversion_status_updated (status, updated_at)
-      )
-    `);
-
-    await dbExecute(`
-      CREATE TABLE IF NOT EXISTS meta_order_contexts (
-        order_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
-        client_ip VARCHAR(64) NULL,
-        client_user_agent TEXT NULL,
-        fbp VARCHAR(255) NULL,
-        fbc VARCHAR(255) NULL,
-        event_source_url TEXT NULL,
-        external_id VARCHAR(255) NULL,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        KEY idx_meta_order_contexts_updated (updated_at)
-      )
-    `);
-  })().catch((error) => {
-    metaEventSchemaReady = null;
-    throw error;
-  });
-  return metaEventSchemaReady;
-};
 
 const META_MARKETING_CONSENT_MARKER = 'marketing-consent-v1';
 
@@ -264,7 +223,8 @@ const normalizeMetaContext = (value: unknown) => {
 
 const getMetaConfig = () => ({
   token: cleanString(process.env.META_CONVERSIONS_API_TOKEN),
-  pixelId: cleanString(process.env.META_PIXEL_ID || process.env.META_DATASET_ID) || DEFAULT_PIXEL_ID,
+  hasPixelMismatch: [process.env.META_PIXEL_ID, process.env.META_DATASET_ID]
+    .map(cleanString).some((pixelId) => pixelId && pixelId !== META_PIXEL_ID),
   apiVersion: cleanString(process.env.META_CONVERSIONS_API_VERSION) || DEFAULT_API_VERSION,
 });
 
@@ -276,8 +236,11 @@ const sendMetaConversionApiEvent = async (input: {
   eventSourceUrl?: string;
   eventTime?: number;
 }) => {
-  const { token, pixelId, apiVersion } = getMetaConfig();
-  if (!token || !pixelId) {
+  const { token, hasPixelMismatch, apiVersion } = getMetaConfig();
+  if (hasPixelMismatch) {
+    return { ok: false, skipped: true, reason: 'meta_pixel_id_mismatch' };
+  }
+  if (!token) {
     return { ok: false, skipped: true, reason: 'not_configured' };
   }
 
@@ -303,7 +266,7 @@ const sendMetaConversionApiEvent = async (input: {
   const testEventCode = cleanString(process.env.META_TEST_EVENT_CODE);
   if (testEventCode) payload.test_event_code = testEventCode;
 
-  const endpoint = new URL(`https://graph.facebook.com/${apiVersion}/${encodeURIComponent(pixelId)}/events`);
+  const endpoint = new URL(`https://graph.facebook.com/${apiVersion}/${META_PIXEL_ID}/events`);
   endpoint.searchParams.set('access_token', token);
   const response = await fetch(endpoint, {
     method: 'POST',
@@ -332,7 +295,6 @@ const toMetaEventTime = (value: unknown) => {
 };
 
 const reserveMetaConversionEvent = async (eventId: string, eventName: string, orderId?: string) => {
-  await ensureMetaEventSchema();
   const inserted: any = await dbExecute(
     `INSERT IGNORE INTO meta_conversion_events (event_id, event_name, order_id, status, attempts)
      VALUES (?, ?, ?, 'pending', 1)`,
@@ -356,7 +318,6 @@ const reserveMetaConversionEvent = async (eventId: string, eventName: string, or
 };
 
 const markMetaConversionEvent = async (eventId: string, status: 'sent' | 'failed' | 'skipped', details?: unknown) => {
-  await ensureMetaEventSchema();
   const lastError = status === 'failed' || status === 'skipped' ? cleanString((details as any)?.reason || (details as any)?.message || details) : null;
   const response = details === undefined ? null : JSON.stringify(details).slice(0, 64000);
   await dbExecute(
@@ -382,7 +343,6 @@ export const captureMetaOrderContext = async (orderId: number | string, value: u
   if (!/^\d+$/.test(orderIdString)) return;
 
   const context = normalizeMetaContext(value);
-  await ensureMetaEventSchema();
   if (!context.marketingConsent) {
     await dbExecute('DELETE FROM meta_order_contexts WHERE order_id = ?', [orderIdString]);
     return;
@@ -410,7 +370,6 @@ export const captureMetaOrderContext = async (orderId: number | string, value: u
 };
 
 const getMetaOrderContext = async (orderId: string) => {
-  await ensureMetaEventSchema();
   const rows = await dbQuery<any>('SELECT * FROM meta_order_contexts WHERE order_id = ? LIMIT 1', [orderId]);
   const row = rows[0];
   if (!row) return {};
@@ -441,10 +400,10 @@ export const sendVerifiedMetaPurchaseForOrder = async (
   if (!order) return { ok: false, skipped: true, reason: 'order_not_found' };
 
   const total = Number(order.total || 0);
-  const orderPaymentMethod = cleanString(order.payment_method);
-  const requestedPaymentMethod = cleanString(options.paymentMethod);
-  if ((orderPaymentMethod && !isRazorpayMethod(orderPaymentMethod)) || (requestedPaymentMethod && !isRazorpayMethod(requestedPaymentMethod))) {
-    return { ok: false, skipped: true, reason: 'not_razorpay_verified' };
+  const orderPaymentMethod = cleanString(order.payment_method).toLowerCase() || 'razorpay';
+  const requestedPaymentMethod = cleanString(options.paymentMethod).toLowerCase();
+  if (!['cashfree', 'razorpay'].includes(orderPaymentMethod) || (requestedPaymentMethod && requestedPaymentMethod !== orderPaymentMethod)) {
+    return { ok: false, skipped: true, reason: 'unsupported_payment_method' };
   }
 
   const items = parseOrderItems(order.items).map((item) => {
@@ -476,7 +435,9 @@ export const sendVerifiedMetaPurchaseForOrder = async (
     return { ok: false, skipped: true, reason: 'invalid_purchase_payload' };
   }
 
-  const verification = await getVerifiedRazorpayPurchase(customData, paymentId, statusToken);
+  const verification = orderPaymentMethod === 'cashfree'
+    ? await verifyCashfreePurchase(order, paymentId, statusToken)
+    : await getVerifiedRazorpayPurchase(customData, paymentId, statusToken);
   if (!verification.ok) {
     return { ok: false, skipped: true, reason: verification.reason };
   }
@@ -527,7 +488,7 @@ router.post('/', async (req, res) => {
     return res.status(403).json({ message: 'Marketing events require optional cookie consent.' });
   }
   if (eventName === 'Purchase') {
-    return res.status(403).json({ message: 'Purchase events are sent only after server-verified Razorpay payment.' });
+    return res.status(403).json({ message: 'Purchase events are sent only after server verification of an online payment.' });
   }
 
   try {

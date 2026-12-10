@@ -11,21 +11,22 @@ const originalEnv = { ...process.env };
 const db = require('../src/lib/db');
 db.isDbConnected = () => state.connected;
 db.dbQuery = async (sql) => {
+  db.assertNoRuntimeDdl(sql);
   state.queries.push(sql);
   if (sql.includes('FROM orders')) return state.order ? [state.order] : [];
   if (sql.includes('FROM payment_status ps')) return state.paidRows;
   if (sql.includes('FROM payment_status')) return state.statusRow ? [state.statusRow] : [];
   if (sql.includes('FROM payments')) return [];
-  if (sql.includes('FROM meta_order_contexts')) return state.context ? [state.context] : [];
+  if (sql.includes('FROM meta_order_contexts')) {
+    if (state.contextReadError) throw new Error('Simulated temporary context read failure');
+    return state.context ? [state.context] : [];
+  }
   if (sql.includes('FROM meta_conversion_events')) return state.eventStatus ? [{ status: state.eventStatus }] : [];
   throw new Error(`Unexpected test query: ${sql}`);
 };
 db.dbExecute = async (sql, params) => {
+  db.assertNoRuntimeDdl(sql);
   state.writes.push({ sql, params });
-  if (sql.includes('CREATE TABLE') && state.schemaFailures > 0) {
-    state.schemaFailures -= 1;
-    throw new Error('Simulated temporary schema outage');
-  }
   if (sql.includes('INSERT IGNORE INTO meta_conversion_events')) {
     if (state.eventStatus) return { affectedRows: 0 };
     state.eventStatus = 'pending';
@@ -60,6 +61,8 @@ db.withDbTransaction = async (fn) => fn({});
 const meta = require('../src/routes/metaConversions');
 const payments = require('../src/routes/payments');
 const razorpay = require('../src/routes/razorpay').default;
+const cashfreeToken = 'cf_12345678-1234-1234-1234-1234567890ab';
+const cashfreePaymentId = '90001';
 
 beforeEach(() => {
   const now = new Date();
@@ -73,6 +76,9 @@ beforeEach(() => {
     orderPayments: [], queries: [], writes: [], metaCalls: [], gatewayCalls: [], gatewayRequests: [], eventStatus: null,
   };
   process.env.META_CONVERSIONS_API_TOKEN = 'isolated-test-token';
+  delete process.env.META_PIXEL_ID;
+  delete process.env.META_DATASET_ID;
+  delete process.env.META_CONVERSIONS_API_VERSION;
   process.env.APP_ENV = 'production';
   process.env.NODE_ENV = 'production';
   process.env.RAZORPAY_MODE = 'live';
@@ -95,6 +101,10 @@ beforeEach(() => {
         if (state.metaInvalidJson) throw new SyntaxError('Invalid Meta response');
         return state.metaResponse || { events_received: 1 };
       }, text: async () => 'Invalid Meta response' };
+    }
+    if (target.hostname === 'api.cashfree.com') {
+      state.gatewayCalls.push(target.pathname);
+      return Response.json(target.pathname.endsWith('/payments') ? [state.cashfreePayment] : state.cashfreeOrder);
     }
     assert.equal(target.hostname, 'api.razorpay.com');
     state.gatewayCalls.push(target.pathname + target.search);
@@ -128,10 +138,11 @@ async function assertBlocked() {
   assert.equal(state.metaCalls.length, 0);
 }
 
-test('a temporary schema failure can recover without restarting the backend', async () => {
-  state.schemaFailures = 1;
-  await assert.rejects(sendPurchase, /temporary schema outage/);
+test('a temporary context read failure can recover without restarting the backend', async () => {
+  state.contextReadError = true;
+  await assert.rejects(sendPurchase, /temporary context read failure/);
   assert.equal(state.metaCalls.length, 0);
+  state.contextReadError = false;
   assert.equal((await sendPurchase()).ok, true);
   assert.equal(state.metaCalls.length, 1);
 });
@@ -160,6 +171,66 @@ test('one valid captured payment sends server-owned value, contents and stable e
   assert.equal('payment_type' in event.custom_data, false);
   assert.equal(event.event_time, state.payment.created_at);
   assert.ok(state.gatewayCalls.includes('/v1/payments/pay_Real42'));
+});
+
+const prepareCashfreePurchase = () => {
+  process.env.CASHFREE_ENV = 'production';
+  process.env.CASHFREE_APP_ID = 'isolated-cashfree-app';
+  process.env.CASHFREE_SECRET_KEY = 'isolated-cashfree-secret';
+  process.env.BACKEND_URL = 'https://api.example.invalid';
+  Object.assign(state.order, { payment_method: 'Cashfree', status: 'confirmed' });
+  Object.assign(state.paidRows[0], { token: cashfreeToken, payment_id: cashfreePaymentId, transaction_id: cashfreePaymentId });
+  state.cashfreeOrder = { order_id: cashfreeToken, order_status: 'PAID', order_amount: 199.99, order_currency: 'INR' };
+  state.cashfreePayment = { order_id: cashfreeToken, cf_payment_id: cashfreePaymentId, payment_status: 'SUCCESS', is_captured: true, payment_amount: 199.99, payment_currency: 'INR' };
+};
+
+test('a confirmed Cashfree capture sends one Meta Purchase across repeated callbacks', async () => {
+  prepareCashfreePurchase();
+  const send = () => meta.sendVerifiedMetaPurchaseForOrder(42, cashfreePaymentId, cashfreeToken);
+  await Promise.all([send(), send()]);
+  assert.equal(state.metaCalls.length, 1);
+  const [event] = state.metaCalls[0].data;
+  assert.equal(event.event_name, 'Purchase');
+  assert.equal(event.event_id, 'brajmart.Purchase.order.42');
+  assert.equal(event.custom_data.value, 199.99);
+  assert.equal(event.custom_data.currency, 'INR');
+  assert.ok(state.gatewayCalls.includes(`/pg/orders/${cashfreeToken}/payments`));
+});
+
+test('a Cashfree paid database flag cannot produce a Meta Purchase when the gateway has not captured the payment', async () => {
+  prepareCashfreePurchase();
+  state.cashfreePayment.is_captured = false;
+  const result = await meta.sendVerifiedMetaPurchaseForOrder(42, cashfreePaymentId, cashfreeToken);
+  assert.equal(result.reason, 'cashfree_gateway_not_paid');
+  assert.equal(state.metaCalls.length, 0);
+});
+
+test('a sandbox Cashfree payment cannot produce a Meta Purchase', async () => {
+  prepareCashfreePurchase();
+  process.env.APP_ENV = 'staging';
+  process.env.CASHFREE_ENV = 'sandbox';
+  const result = await meta.sendVerifiedMetaPurchaseForOrder(42, cashfreePaymentId, cashfreeToken);
+  assert.equal(result.ok, false);
+  assert.equal(state.gatewayCalls.length, 0);
+  assert.equal(state.metaCalls.length, 0);
+});
+
+test('reading a paid Cashfree receipt retries a failed Meta event with the original event ID', async () => {
+  prepareCashfreePurchase();
+  state.statusRow = { ...state.paidRows[0], order_id: 42, method: 'Cashfree', status: 'paid' };
+  state.metaHttpError = true;
+  const first = await meta.sendVerifiedMetaPurchaseForOrder(42, cashfreePaymentId, cashfreeToken);
+  assert.equal(first.ok, false);
+  assert.equal(state.eventStatus, 'failed');
+
+  state.metaHttpError = false;
+  const receipt = await route(payments.default, '/status/:token', {}, { params: { token: cashfreeToken } }, 'get');
+  await new Promise(setImmediate);
+  assert.equal(receipt.data.status, 'paid');
+  assert.equal(state.eventStatus, 'sent');
+  assert.deepEqual(state.metaCalls.map(({ data }) => data[0].event_id), [
+    'brajmart.Purchase.order.42', 'brajmart.Purchase.order.42',
+  ]);
 });
 
 test('a verified purchase is not sent to Meta when marketing consent is absent', async () => {
@@ -461,15 +532,37 @@ test('Meta Purchase sends consented user agent without contact, cookie, IP, or p
   assert.ok(!JSON.stringify(event).includes('203.0.113.10'));
   assert.ok(!JSON.stringify(event).includes('pay_Real42'));
 });
-test('Meta endpoint uses the configured dataset and API version', async () => {
-  process.env.META_PIXEL_ID = '1234567890123456';
-  process.env.META_CONVERSIONS_API_VERSION = 'v21.0';
-  await sendPurchase();
-  assert.equal(state.metaTargets[0].url.pathname, '/v21.0/1234567890123456/events');
+test('Meta endpoint uses the BrajMart Pixel and configured API version', async () => {
+  process.env.META_PIXEL_ID = '1824114108557446';
+  process.env.META_CONVERSIONS_API_VERSION = 'v25.0';
+  assert.equal((await sendPurchase()).ok, true);
+  assert.equal(state.metaTargets[0].url.pathname, '/v25.0/1824114108557446/events');
   assert.equal(state.metaTargets[0].options.method, 'POST');
   assert.equal(state.metaTargets[0].options.headers['Content-Type'], 'application/json');
+});
+test('a conflicting legacy dataset cannot send Purchase events to another Pixel', async () => {
+  process.env.META_PIXEL_ID = '1824114108557446';
+  process.env.META_DATASET_ID = '9999999999999999';
+  const result = await sendPurchase();
+  assert.equal(result.reason, 'meta_pixel_id_mismatch');
+  assert.equal(state.metaCalls.length, 0);
+  assert.equal(state.eventStatus, 'failed');
+});
+test('an incorrect Pixel override cannot route browser-originated CAPI events elsewhere', async () => {
+  process.env.META_PIXEL_ID = '9999999999999999';
+  const response = await route(meta.default, '/', {
+    eventName: 'AddToCart', eventId: 'brajmart.AddToCart.test', marketingConsent: true,
+    userData: { clientUserAgent: 'test-agent' },
+  });
+  assert.equal(response.data.reason, 'meta_pixel_id_mismatch');
+  assert.equal(state.metaCalls.length, 0);
   delete process.env.META_PIXEL_ID;
-  delete process.env.META_CONVERSIONS_API_VERSION;
+  const corrected = await route(meta.default, '/', {
+    eventName: 'AddToCart', eventId: 'brajmart.AddToCart.test', marketingConsent: true,
+    userData: { clientUserAgent: 'test-agent' },
+  });
+  assert.equal(corrected.data.ok, true);
+  assert.match(state.metaTargets[0].url.pathname, /\/1824114108557446\/events$/);
 });
 test('test event code is included only when explicitly configured', async () => {
   process.env.META_TEST_EVENT_CODE = 'ISOLATED_TEST_ONLY';

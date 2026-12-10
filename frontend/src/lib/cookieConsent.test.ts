@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { issueAnalyticsConsentGrant, revokeAnalyticsConsentGrant } from './analyticsConsentGrant';
+import { consentVersion as VERSION } from '../../tracking-config.json';
 import {
   acceptCookieConsent,
   dismissCookieNotice,
@@ -15,7 +16,6 @@ vi.mock('./analyticsConsentGrant', () => ({
 }));
 
 const KEY = 'brajmart-cookie-consent';
-const VERSION = '2026-12';
 
 beforeEach(() => {
   localStorage.clear();

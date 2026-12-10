@@ -1,11 +1,14 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { expect, test } from '../playwright-fixture';
 
-const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
 const pixelId = '1824114108557446';
+const foreignPixelId = '9999999999999999';
 
-test('browser transport guards block Purchase and retain legitimate SDK events', async ({ page }) => {
+test('browser transport guards block Purchase and retain legitimate SDK events', async ({ page, request }) => {
+  const storefront = await request.get('/');
+  expect(storefront.ok()).toBe(true);
+  const html = await storefront.text();
+  const consentVersion = html.match(/BRAJMART_CONSENT_VERSION\s*=\s*"(\d{4}-\d{2})"/)?.[1];
+  expect(consentVersion).toBeTruthy();
   const pixelRequests: string[] = [];
   const gatewayRequests: string[] = [];
   await page.route('**/*', async (route) => {
@@ -14,11 +17,11 @@ test('browser transport guards block Purchase and retain legitimate SDK events',
       return route.fulfill({ contentType: 'text/html', body: html });
     }
     if (url.hostname === 'connect.facebook.net' && url.pathname.endsWith('fbevents.js')) {
-      // Emulate SDK hydration after the inline queue/guard has been installed.
+      // Hydration drains commands already queued before the browser guard wrapped fbq.
       return route.fulfill({ contentType: 'application/javascript', body: `
         window.__metaDispatched = [];
         window.fbq.callMethod = function () { window.__metaDispatched.push(Array.from(arguments)); };
-        window.fbq.queue.splice(0).forEach(function (args) { window.fbq.apply(window, args); });
+        window.fbq.queue.splice(0).forEach(function (args) { window.fbq.callMethod.apply(window.fbq, args); });
       ` });
     }
     if (url.hostname.endsWith('facebook.com')) pixelRequests.push(route.request().url());
@@ -27,10 +30,18 @@ test('browser transport guards block Purchase and retain legitimate SDK events',
     return route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
   });
   await page.goto('https://brajmart-meta.test/payment-status/order_Fake?status=paid');
-  await page.evaluate(() => window.__brajmartLoadMarketing?.());
+  await page.evaluate((version) => {
+    window.__brajmartLoadMarketing?.();
+    if (window.fbq) throw new Error('The Pixel started before consent');
+    localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version }));
+    window.__brajmartLoadMarketing?.();
+  }, consentVersion);
   await page.waitForFunction(() => typeof window.fbq?.callMethod === 'function');
+  const initial = await page.evaluate(() => window.__metaDispatched);
+  expect(initial.filter((args) => args[0] === 'init')).toEqual([['init', pixelId]]);
+  expect(initial.filter((args) => args[0] === 'trackSingle' && args[2] === 'PageView')).toEqual([['trackSingle', pixelId, 'PageView']]);
   pixelRequests.length = 0;
-  await page.evaluate(async (id) => {
+  await page.evaluate(async ({ id, other }) => {
     const url = `https://www.facebook.com/tr?id=${id}&ev=Purchase`;
     window.fbq('track', 'Purchase', { value: 199.99 });
     window.fbq('trackCustom', 'Purchase');
@@ -66,16 +77,18 @@ test('browser transport guards block Purchase and retain legitimate SDK events',
     const post = new XMLHttpRequest();
     post.open('POST', 'https://www.facebook.com/tr/');
     post.send(`id=${id}&ev=Purchase`);
-    window.fbq('track', 'AddToCart', { value: 199.99 });
-    window.fbq('init', '2744712869202681');
-    window.fbq('trackSingle', '2744712869202681', 'PageView');
-  }, pixelId);
+    window.fbq('trackSingle', id, 'AddToCart', { value: 199.99 });
+    window.fbq('init', id);
+    window.fbq('init', other);
+    window.fbq('trackSingle', other, 'PageView');
+  }, { id: pixelId, other: foreignPixelId });
   // Flush browser request scheduling without sending anything to the network.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const dispatched = await page.evaluate(() => window.__metaDispatched);
-  expect(dispatched.some((args) => args[0] === 'track' && args[1] === 'AddToCart')).toBe(true);
+  expect(dispatched.some((args) => args[0] === 'trackSingle' && args[1] === pixelId && args[2] === 'AddToCart')).toBe(true);
+  expect(dispatched.filter((args) => args[0] === 'init')).toEqual([['init', pixelId]]);
   expect(dispatched.some((args) => args.includes('Purchase'))).toBe(false);
-  expect(dispatched.some((args) => args.includes('2744712869202681'))).toBe(false);
+  expect(dispatched.some((args) => args.includes(foreignPixelId))).toBe(false);
   expect(pixelRequests).toEqual([]);
   expect(gatewayRequests).toEqual([]);
 });

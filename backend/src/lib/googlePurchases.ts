@@ -1,8 +1,9 @@
 import type { Request } from 'express';
 import { dbQuery, isDbConnected, withDbTransaction } from './db';
 import { parseJson } from './dbHelpers';
-import { cashfreeAmountMatches, checkCashfreePayment, isCashfreeToken } from './cashfree';
+import { cashfreeAmountMatches } from './cashfree';
 import { getVerifiedRazorpayPurchase, orderItemId } from '../routes/metaConversions';
+import { getPaidGatewayRows, verifyCashfreePurchase } from './purchasePaymentVerification';
 import { lockActiveGoogleConsentGrant, lockActiveGoogleConsentGrantById, readGoogleConsentToken, revokeGoogleConsentGrant } from './googleConsent';
 
 const clean = (value: unknown) => String(value ?? '').trim();
@@ -92,67 +93,11 @@ export const buildGooglePurchaseParams = (order: any) => {
   };
 };
 
-const getPaidGatewayRow = async (orderId: string, method: 'cashfree' | 'cod') => {
-  const methodAliases = method === 'cod' ? ['cod', 'cash on delivery'] : [method];
-  const placeholders = methodAliases.map(() => '?').join(', ');
-  const rows = await dbQuery<any>(
-    `SELECT ps.token, ps.payment_id, ps.amount, ps.updated_at AS status_updated_at,
-            p.transaction_id, p.amount AS payment_amount, p.updated_at AS payment_updated_at
-       FROM payment_status ps
-       INNER JOIN payments p ON p.order_id = ps.order_id
-        AND p.transaction_id = ps.payment_id
-        AND p.status = 'paid'
-        AND LOWER(COALESCE(p.method, '')) IN (${placeholders})
-      WHERE ps.order_id = ?
-        AND ps.status = 'paid'
-        AND LOWER(COALESCE(ps.method, '')) IN (${placeholders})
-      ORDER BY COALESCE(p.updated_at, ps.updated_at) DESC
-      LIMIT 10`,
-    [...methodAliases, orderId, ...methodAliases]
-  );
-  return rows;
-};
-
-const verifyCashfreePurchase = async (order: any, paymentId?: string, statusToken?: string) => {
-  const orderId = String(order.id);
-  const total = Number(order.total);
-  if (['pending_payment', 'cancelled', 'canceled', 'failed'].includes(clean(order.status).toLowerCase())) {
-    return { ok: false as const, reason: 'cashfree_order_not_confirmed' };
-  }
-
-  const rows = await getPaidGatewayRow(orderId, 'cashfree');
-  const paidRow = rows.find((row) => {
-    const token = clean(row.token);
-    const storedPaymentId = clean(row.payment_id);
-    return isCashfreeToken(token)
-      && /^\d+$/.test(storedPaymentId)
-      && clean(row.transaction_id) === storedPaymentId
-      && cashfreeAmountMatches(row.amount, total)
-      && cashfreeAmountMatches(row.payment_amount, total)
-      && (!paymentId || clean(paymentId) === storedPaymentId)
-      && (!statusToken || clean(statusToken) === token);
-  });
-  if (!paidRow) return { ok: false as const, reason: 'cashfree_payment_not_confirmed' };
-
-  try {
-    const gateway = await checkCashfreePayment(clean(paidRow.token), total);
-    if (gateway.status !== 'paid' || gateway.paymentId !== clean(paidRow.payment_id)) {
-      return { ok: false as const, reason: 'cashfree_gateway_not_paid' };
-    }
-  } catch {
-    return { ok: false as const, reason: 'cashfree_verification_failed' };
-  }
-  const verifiedAt = new Date(paidRow.payment_updated_at || paidRow.status_updated_at || Date.now());
-  return Number.isFinite(verifiedAt.getTime())
-    ? { ok: true as const, verifiedAt }
-    : { ok: false as const, reason: 'cashfree_payment_time_invalid' };
-};
-
 const verifyCodPurchase = async (order: any, paymentId?: string, statusToken?: string) => {
   if (['pending_payment', 'cancelled', 'canceled', 'failed'].includes(clean(order.status).toLowerCase())) {
     return { ok: false as const, reason: 'cod_order_not_confirmed' };
   }
-  const rows = await getPaidGatewayRow(String(order.id), 'cod');
+  const rows = await getPaidGatewayRows(String(order.id), 'cod');
   const total = Number(order.total);
   const paidRow = rows.find((row) => {
     const token = clean(row.token);

@@ -22,7 +22,7 @@ const readTrackingRules = (source) => {
     if (node.type === 'Property' && (node.key?.value || node.key?.name) === 'resource' && node.value?.type === 'ObjectExpression') {
       try {
         const resource = JSON.parse(source.slice(node.value.start, node.value.end));
-        result.gtmTags = (resource.tags || []).filter((tag) => /facebook|pixel|1824114108557446|2744712869202681/i.test(JSON.stringify(tag)));
+        result.gtmTags = (resource.tags || []).filter((tag) => /facebook|fbq|pixel|1824114108557446/i.test(JSON.stringify(tag)));
         result.gtmPredicates = resource.predicates || [];
         result.gtmMacros = resource.macros || [];
         result.gtmRules = resource.rules || [];

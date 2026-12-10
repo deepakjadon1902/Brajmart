@@ -684,7 +684,7 @@ router.get('/status/:token', async (req, res) => {
     }
 
     if (String(current.status) === 'paid' && String(current.method || '').toLowerCase() === 'cashfree') {
-      void sendVerifiedGooglePurchaseForOrder(current.order_id, current.payment_id || undefined, current.token).catch(() => {});
+      void sendVerifiedPurchaseForOrder(current.order_id, current.payment_id || undefined, current.token);
     }
 
     res.json(await mapPaymentStatusForClient(current));

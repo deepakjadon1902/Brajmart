@@ -1,11 +1,12 @@
 import { hasCookieConsent } from './cookieConsent';
 import { waitForAnalyticsConsentGrant } from './analyticsConsentGrant';
+import trackingConfig from '../../tracking-config.json';
 
-export const GOOGLE_MEASUREMENT_ID = 'G-CWTBY3XKNW';
+export const GOOGLE_MEASUREMENT_ID = import.meta.env.VITE_GA4_MEASUREMENT_ID?.trim() || trackingConfig.ga4MeasurementId;
 type GoogleContext = { measurementId: string; analyticsConsent: boolean; clientId?: string; sessionId?: string };
 
 export const getGooglePurchaseContext = async (): Promise<GoogleContext> => {
-  const measurementId = import.meta.env.VITE_GA4_MEASUREMENT_ID || GOOGLE_MEASUREMENT_ID;
+  const measurementId = GOOGLE_MEASUREMENT_ID;
   const base = { measurementId, analyticsConsent: hasCookieConsent() };
   if (!base.analyticsConsent || typeof window === 'undefined') return base;
   if (!(await waitForAnalyticsConsentGrant())) return base;

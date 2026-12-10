@@ -131,8 +131,9 @@ export const createCashfreeSession = async (config: CashfreeConfig, checkout: {
   return { mode: config.mode, paymentSessionId: order.payment_session_id };
 };
 
-export const checkCashfreePayment = async (token: string, amount: number) => {
+export const checkCashfreePayment = async (token: string, amount: number, { liveOnly = false } = {}) => {
   const config = resolveCashfreeConfig();
+  if (liveOnly && config.mode !== 'production') throw new CashfreeConfigurationError('Purchase tracking requires a live Cashfree payment.');
   const path = '/orders/' + encodeURIComponent(token);
   const order = validateOrder(await request<CashfreeOrder>(config, path), token, amount);
   const payments = await request<CashfreePayment[]>(config, path + '/payments');

@@ -3,9 +3,12 @@ import { resolve } from 'node:path';
 import { Blob as ModernBlob } from 'node:buffer';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderTrackingHtml } from '../../scripts/render-tracking-html';
+import trackingConfig from '../../tracking-config.json';
 
-const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
-const pixelId = '1824114108557446';
+const html = renderTrackingHtml(readFileSync(resolve(process.cwd(), 'index.html'), 'utf8'));
+const pixelId = trackingConfig.metaPixelId;
+const foreignPixelId = '9999999999999999';
 let dom: JSDOM;
 let rawFbq: ReturnType<typeof vi.fn>;
 let rawFetch: ReturnType<typeof vi.fn>;
@@ -15,8 +18,8 @@ describe('actual HTML Meta Pixel guards', () => {
   beforeEach(() => {
     dom = new JSDOM(html, { url: 'https://www.brajmart.com/payment-status/order_Fake', runScripts: 'outside-only' });
     const win = dom.window;
-    win.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: '2026-10' }));
-    win.document.cookie = 'brajmart-cookie-consent=accepted:2026-10; path=/';
+    win.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: trackingConfig.consentVersion }));
+    win.document.cookie = `brajmart-cookie-consent=accepted:${trackingConfig.consentVersion}; path=/`;
     rawFbq = vi.fn();
     rawFetch = vi.fn().mockResolvedValue({ ok: true });
     rawBeacon = vi.fn().mockReturnValue(true);
@@ -53,6 +56,18 @@ describe('actual HTML Meta Pixel guards', () => {
   it('allows legitimate non-purchase events', () => {
     dom.window.fbq('track', 'AddToCart', { value: 199.99 });
     expect(rawFbq).toHaveBeenCalledWith('track', 'AddToCart', { value: 199.99 });
+  });
+  it('rejects repeat initialization and calls for another Pixel', () => {
+    dom.window.fbq('init', pixelId);
+    dom.window.fbq('init', foreignPixelId);
+    dom.window.fbq('trackSingle', foreignPixelId, 'ViewContent');
+    expect(rawFbq).not.toHaveBeenCalled();
+  });
+  it('rejects requests with multiple IDs when any of them targets another Pixel', async () => {
+    await dom.window.fetch(`https://www.facebook.com/tr?id=${pixelId}&id=${foreignPixelId}&ev=PageView`);
+    dom.window.navigator.sendBeacon('https://www.facebook.com/tr/', `id=${pixelId}&id=${foreignPixelId}&ev=PageView`);
+    expect(rawFetch).not.toHaveBeenCalled();
+    expect(rawBeacon).not.toHaveBeenCalled();
   });
   const purchaseUrl = `https://www.facebook.com/tr?id=${pixelId}&ev=Purchase`;
   it('blocks direct Purchase fetch requests', async () => {
@@ -100,6 +115,12 @@ describe('actual HTML Meta Pixel guards', () => {
     await dom.window.fetch('https://www.facebook.com/tr/', { method: 'POST', body: `id=${pixelId}&ev=PageView` });
     expect(rawFetch).toHaveBeenCalledOnce();
   });
+
+  it('blocks an automatic SDK PageView after client-side navigation to search', async () => {
+    dom.window.history.pushState({}, '', '/search?q=private-query');
+    await dom.window.fetch(`https://www.facebook.com/tr?id=${pixelId}&ev=PageView`);
+    expect(rawFetch).not.toHaveBeenCalled();
+  });
   it.each([
     'https://fh-118116076e9a4c2a96a99fbb70bea2a0.ecs.us-west-2.on.aws/events',
     'https://bded8a3c6ae-1-1053047382554.us-central1.run.app/events',
@@ -140,7 +161,7 @@ describe('actual HTML Meta Pixel guards', () => {
       early.window.console.warn = vi.fn();
       early.window.eval(early.window.document.querySelector('script')!.textContent!);
       await early.window.fetch(purchaseUrl);
-      await early.window.fetch('https://www.facebook.com/tr?id=2744712869202681&ev=PageView');
+      await early.window.fetch(`https://m.facebook.com/tr?id=${foreignPixelId}&ev=PageView`);
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(early.window.fbq).toBeUndefined();
       await early.window.fetch('/api/payments/status/order_Real');

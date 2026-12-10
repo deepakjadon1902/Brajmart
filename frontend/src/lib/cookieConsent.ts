@@ -1,7 +1,8 @@
 import { issueAnalyticsConsentGrant, retryPendingAnalyticsConsentRevocation, revokeAnalyticsConsentGrant } from './analyticsConsentGrant';
+import trackingConfig from '../../tracking-config.json';
 
 const CONSENT_KEY = 'brajmart-cookie-consent';
-const CONSENT_VERSION = '2026-12';
+const CONSENT_VERSION = trackingConfig.consentVersion;
 const ACCEPTED_COOKIE_VALUE = `accepted:${CONSENT_VERSION}`;
 const DISMISSED_COOKIE_VALUE = `dismissed:${CONSENT_VERSION}`;
 const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 180;
@@ -40,7 +41,7 @@ const readStoredConsent = (): ConsentRecord | null => {
 export const hasCookieConsent = () => {
   const stored = readStoredConsent();
   if (stored) {
-    const accepted = Boolean(stored.accepted && stored.version === CONSENT_VERSION);
+    const accepted = stored.accepted === true && stored.version === CONSENT_VERSION;
     if (!accepted) void retryPendingAnalyticsConsentRevocation();
     return accepted;
   }

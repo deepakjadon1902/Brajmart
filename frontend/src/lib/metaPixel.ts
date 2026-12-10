@@ -2,6 +2,7 @@ import { Product } from '@/types/product';
 import { getApiBase } from './api';
 import { hasCookieConsent } from './cookieConsent';
 import { publishGoogleCommerceIntent, type GoogleCommerceItem } from './googleCommerce';
+import { metaPixelId } from '../../tracking-config.json';
 
 type MetaPixelEvent =
   | 'PageView'
@@ -58,7 +59,6 @@ declare global {
 }
 
 const DEFAULT_CURRENCY = 'INR';
-const META_PIXEL_ID = '1824114108557446';
 const SENSITIVE_META_FIELDS = new Set([
   'address', 'billing_address', 'client_ip', 'client_ip_address', 'client_user_agent',
   'customer', 'customer_email', 'customer_name', 'customer_phone', 'email', 'external_id',
@@ -162,7 +162,7 @@ const sendBrowserMetaPixelFallback = (eventName: MetaPixelEvent, eventId: string
   if (!BROWSER_FALLBACK_EVENTS.has(eventName) || typeof window === 'undefined' || typeof document === 'undefined') return;
 
   const searchParams = new URLSearchParams({
-    id: META_PIXEL_ID,
+    id: metaPixelId,
     ev: eventName,
     dl: getEventSourceUrl() || '',
     if: 'false',
@@ -219,7 +219,7 @@ export const trackMetaPixelEvent = (eventName: MetaPixelEvent, params: MetaPixel
   let browserSent = false;
   try {
     if (typeof window.fbq === 'function') {
-      window.fbq('track', eventName, normalizedParams, { eventID: eventId });
+      window.fbq('trackSingle', metaPixelId, eventName, normalizedParams, { eventID: eventId });
       browserSent = true;
     }
   } catch {

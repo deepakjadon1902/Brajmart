@@ -87,16 +87,19 @@ test('Cashfree keeps an unsettled attempt pending but expires an inactive unpaid
   assert.equal((await gateway.checkCashfreePayment(token, 199.99)).session.paymentSessionId, 'session_fixture');
 });
 
-test('a signed Cashfree success settles and sends notices once across duplicate callbacks', async (t) => {
+test('a signed Cashfree success settles, queues shared purchase tracking and sends notices once across duplicate callbacks', async (t) => {
   const notices = require('../src/lib/paymentNotices');
   const reminders = require('../src/lib/cartFollowups');
   const inventory = require('../src/lib/inventory');
+  const purchaseTracking = require('../src/lib/purchaseTracking');
   const router = require('../src/routes/cashfree').default;
   const callback = router.stack.find(({ route }) => route?.path === '/webhook').route.stack[0].handle;
   const attempt = { token, method: 'Cashfree', order_id: 42, amount: 199.99, status: 'pending' };
   const orderRow = { id: 42, payment_method: 'Cashfree', status: 'pending_payment', total: 199.99, items: '[]', status_history: '[]' };
   let notified = 0;
   let converted = 0;
+  const tracked = [];
+  t.mock.method(purchaseTracking, 'sendVerifiedPurchaseForOrder', async (...args) => { tracked.push(args); });
   t.mock.method(notices, 'sendPaymentOutcomeNotices', async () => { notified++; });
   t.mock.method(reminders, 'cancelCartRemindersForOrder', async () => {});
   t.mock.method(inventory, 'convertReservationToSale', async () => { converted++; });
@@ -117,4 +120,5 @@ test('a signed Cashfree success settles and sends notices once across duplicate 
   assert.equal(attempt.payment_id, payment.cf_payment_id);
   assert.equal(converted, 1);
   assert.equal(notified, 1);
+  assert.deepEqual(tracked, [[orderRow.id, payment.cf_payment_id, token]]);
 });

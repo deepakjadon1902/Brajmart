@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { hasCookieConsent } from './cookieConsent';
+import { GOOGLE_MEASUREMENT_ID } from './googleAttribution';
 import type { Product } from '@/types/product';
 
 export type GoogleCommerceItem = {
@@ -139,7 +140,7 @@ export const publishGoogleCommerceEvent = (
   if (googleWindow.__brajmartLegacyGtmEnabled) {
     googleWindow.dataLayer.push({ event: eventName, event_id: eventId, ecommerce });
   } else if (typeof googleWindow.gtag === 'function') {
-    googleWindow.gtag('event', eventName, { ...ecommerce, event_id: eventId });
+    googleWindow.gtag('event', eventName, { ...ecommerce, event_id: eventId, send_to: GOOGLE_MEASUREMENT_ID });
   } else {
     // Preserve a consented event for a late-loaded GTM instance; never emit purchase here.
     googleWindow.dataLayer.push({ event: eventName, event_id: eventId, ecommerce });
@@ -248,7 +249,7 @@ export const publishGooglePageView = (pathname: string, pageTitle: string) => {
   if (googleWindow.__brajmartLegacyGtmEnabled) {
     googleWindow.dataLayer.push({ event: 'page_view', ...data });
   } else if (typeof googleWindow.gtag === 'function') {
-    googleWindow.gtag('event', 'page_view', data);
+    googleWindow.gtag('event', 'page_view', { ...data, send_to: GOOGLE_MEASUREMENT_ID });
   } else {
     googleWindow.dataLayer.push({ event: 'page_view', ...data });
   }

@@ -31,8 +31,13 @@
       });
       (function () {
         var loaded = false;
-        var BRAJMART_CONSENT_VERSION = '2026-10';
+        var googleConsentGranted = false;
+        var metaConsentRevoked = false;
+        var BRAJMART_CONSENT_VERSION = "__BRAJMART_CONSENT_VERSION__";
         var BRAJMART_GA4_MEASUREMENT_ID = "__BRAJMART_GA4_MEASUREMENT_ID__";
+        var isExcludedMarketingRoute = function () {
+          return window.__brajmartIsRecoveryRoute || /^\/search\/?$/.test(window.location.pathname);
+        };
         var loadScript = function (src) {
           var script = document.createElement('script');
           script.async = true;
@@ -52,15 +57,15 @@
               return Boolean(consentRecord.version === BRAJMART_CONSENT_VERSION && consentRecord.accepted === true);
             }
           } catch (error) {}
-          return cookieValue === 'accepted:' + BRAJMART_CONSENT_VERSION || cookieValue === 'accepted';
+          return cookieValue === 'accepted:' + BRAJMART_CONSENT_VERSION;
         };
-        var BRAJMART_META_PIXEL_ID = '1824114108557446';
+        var BRAJMART_META_PIXEL_ID = "__BRAJMART_META_PIXEL_ID__";
         (function () {
           var getMetaPixelUrl = function (value) {
             try {
               var url = new URL(String(value || ''), window.location.href);
               var path = String(url.pathname || '').replace(/\/+$/, '');
-              return (url.hostname === 'www.facebook.com' || url.hostname === 'facebook.com') && path === '/tr' ? url : null;
+              return /(^|\.)facebook\.com$/.test(url.hostname) && path === '/tr' ? url : null;
             } catch (error) {
               return null;
             }
@@ -70,6 +75,19 @@
               var url = new URL(String(value || ''), window.location.href);
               return /(^|\.)(google-analytics\.com|googleadservices\.com|google\.com|doubleclick\.net)$/.test(url.hostname) && /collect|conversion/.test(url.pathname) ? url : null;
             } catch (error) { return null; }
+          };
+          var isPrivateGooglePath = function (pathname) {
+            return /^\/(search|admin|profile|oauth(?:-callback)?|verify-email|verify-otp|payment-status|track-orders)(\/|$)/.test(pathname) ||
+              /^\/(forgot-password|cart\/(recover|unsubscribe)|email\/unsubscribe)(\/|$)/.test(pathname);
+          };
+          var includesPrivateGoogleUrl = function (params) {
+            return Array.from(params.values()).some(function (value) {
+              if (!/^https?:\/\//i.test(value)) return false;
+              try {
+                var url = new URL(value);
+                return url.origin === window.location.origin && isPrivateGooglePath(url.pathname);
+              } catch (error) { return false; }
+            });
           };
           var getMetaGatewayUrl = function (value) {
             try {
@@ -100,21 +118,23 @@
               if (/\/mp\/collect/.test(googleUrl.pathname)) return true;
               var googleParams = [googleUrl.searchParams];
               if (typeof data === 'string') data.split(/\r?\n/).forEach(function (line) { googleParams.push(new URLSearchParams(line)); });
-              else if (data && typeof data.get === 'function') googleParams.push(data);
+              else if (data && typeof data.get === 'function' && typeof data.values === 'function') googleParams.push(data);
               return googleParams.some(function (params) {
-                return String(params.get('en') || '').trim().toLowerCase() === 'purchase' ||
+                return includesPrivateGoogleUrl(params) ||
+                  String(params.get('en') || '').trim().toLowerCase() === 'purchase' ||
                   (/\/17517087439\/?$/.test(googleUrl.pathname) && params.get('label') === 'al0OCM6NiK8cEM-V5qBB');
-              });
+              }) || ((window.__brajmartIsRecoveryRoute || isPrivateGooglePath(window.location.pathname)) &&
+                !googleParams.some(function (params) { return params.has('dl') || params.has('url'); }));
             }
             var url = getMetaPixelUrl(value);
             if (!url) return false;
+            if (isExcludedMarketingRoute()) return true;
             var bodyParams = typeof data === 'string' ? new URLSearchParams(data)
-              : data && typeof data.get === 'function' ? data : null;
+              : data && typeof data.getAll === 'function' ? data : null;
             var sources = bodyParams ? [url.searchParams, bodyParams] : [url.searchParams];
             return sources.some(function (params) {
-              var pixelId = String(params.get('id') || '');
-              var eventName = String(params.get('ev') || '').trim().toLowerCase();
-              return (pixelId && pixelId !== BRAJMART_META_PIXEL_ID) || eventName === 'purchase';
+              return params.getAll('id').some(function (id) { return id !== BRAJMART_META_PIXEL_ID; }) ||
+                params.getAll('ev').some(function (event) { return String(event).trim().toLowerCase() === 'purchase'; });
             });
           };
           var installMetaPixelNetworkGuard = function () {
@@ -226,14 +246,23 @@
         var loadMarketing = function () {
           // Keep authentication recovery and free-text search query strings
           // out of third-party analytics/marketing page URLs.
-          if (!hasOptionalConsent() || window.__brajmartIsRecoveryRoute || window.location.pathname === '/search') return;
-          window.gtag('consent', 'update', {
-            analytics_storage: 'granted',
-            ad_storage: 'granted',
-            ad_user_data: 'granted',
-            ad_personalization: 'granted'
-          });
-          if (loaded) return;
+          if (!hasOptionalConsent() || isExcludedMarketingRoute()) return;
+          if (!googleConsentGranted) {
+            window.gtag('consent', 'update', {
+              analytics_storage: 'granted',
+              ad_storage: 'granted',
+              ad_user_data: 'granted',
+              ad_personalization: 'granted'
+            });
+            googleConsentGranted = true;
+          }
+          if (loaded) {
+            if (metaConsentRevoked && typeof window.fbq === 'function') {
+              window.fbq('consent', 'grant');
+              metaConsentRevoked = false;
+            }
+            return;
+          }
           loaded = true;
           !function(f,b,e,v,n,t,s)
           {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
@@ -252,8 +281,8 @@
               var command = args[0];
               var pixelId = args[1];
               if (command === 'set' && args[1] === 'autoConfig' && args[2] !== false) return;
-              if (command === 'init' && String(pixelId || '') !== BRAJMART_META_PIXEL_ID) {
-                if (window.console && window.console.warn) window.console.warn('Blocked unintended marketing init.', pixelId);
+              if (command === 'init') {
+                if (window.console && window.console.warn) window.console.warn('Blocked additional Meta Pixel initialization.', pixelId);
                 return;
               }
               if ((command === 'trackSingle' || command === 'trackSingleCustom') && String(pixelId || '') !== BRAJMART_META_PIXEL_ID) {
@@ -282,7 +311,7 @@
             window.fbq = guardedFbq;
             window._fbq = guardedFbq;
           })();
-          window.fbq('track', 'PageView');
+          window.fbq('trackSingle', BRAJMART_META_PIXEL_ID, 'PageView');
 
           // Enable only after the account's conflicting tags have been cleaned up.
           var legacyGtmEnabled = "__BRAJMART_LEGACY_GTM__" === true;
@@ -299,18 +328,22 @@
             if (/^G-[A-Z0-9]+$/.test(BRAJMART_GA4_MEASUREMENT_ID)) {
               window.gtag('config', BRAJMART_GA4_MEASUREMENT_ID, { send_page_view: false });
             }
-            window.gtag('config', 'AW-17517087439');
+            window.gtag('config', 'AW-17517087439', { send_page_view: false });
           }
         };
         window.__brajmartLoadMarketing = loadMarketing;
         window.__brajmartRevokeMarketing = function () {
+          googleConsentGranted = false;
           window.gtag('consent', 'update', {
             analytics_storage: 'denied',
             ad_storage: 'denied',
             ad_user_data: 'denied',
             ad_personalization: 'denied'
           });
-          if (typeof window.fbq === 'function') window.fbq('consent', 'revoke');
+          if (loaded && typeof window.fbq === 'function') {
+            window.fbq('consent', 'revoke');
+            metaConsentRevoked = true;
+          }
         };
         var schedule = function () {
           var afterCriticalStartup = function () {
