@@ -1,4 +1,10 @@
 import { expect, test } from '../playwright-fixture';
+import { readFileSync } from 'node:fs';
+
+const trackingConfig = JSON.parse(readFileSync(new URL('../tracking-config.json', import.meta.url), 'utf8')) as {
+  consentVersion: string;
+  ga4MeasurementId: string;
+};
 
 const cashfreeOrder = {
   mode: 'sandbox',
@@ -317,6 +323,13 @@ test('add to cart path reaches checkout without starting live payment', async ({
   await expect(page.getByRole('heading', { name: 'Payment', exact: true })).toBeVisible();
 });
 
+test('storefront search finds a product with a typo and words in a different order', async ({ page }) => {
+  await mockCheckoutApis(page);
+  await page.goto('/search?q=mala%20tusli');
+  await expect(page.getByText('1 result for “mala tusli”', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Phase QA Tulsi Mala', exact: true })).toBeVisible();
+});
+
 test('checkout blocks payment when backend validation reports cart changes', async ({ page }) => {
   await mockCheckoutApis(page, {
     changes: [{
@@ -379,6 +392,47 @@ test('Cashfree is the only online gateway and waits for confirmed payment status
   });
   paid = true;
   await expect(page.getByText('Payment verified and order confirmed', { exact: true })).toBeVisible();
+});
+
+test('a consented COD checkout preserves GA4 attribution for later payment collection', async ({ page }) => {
+  await page.addInitScript((version) => {
+    localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version }));
+  }, trackingConfig.consentVersion);
+  await mockCheckoutApis(page);
+  await page.route('**/api/orders/delivery-service/pincode', (route) => route.fulfill({ json: {
+    serviceable: true, codAvailable: true, message: 'Delivery and COD available',
+  } }));
+  await page.route('**/api/orders', (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      paymentMethod: 'COD',
+      metaContext: { googleAnalytics: {
+        measurementId: trackingConfig.ga4MeasurementId,
+        analyticsConsent: true,
+        clientId: '111.222',
+        sessionId: '1790000000',
+      } },
+    });
+    return route.fulfill({ json: { orderId: 42 } });
+  });
+  await page.route('**/api/orders/track/42', (route) => route.fulfill({ json: {
+    orderId: 42, total: 308, status: 'confirmed', paymentMethod: 'COD',
+    items: [{ name: 'Phase QA Tulsi Mala', quantity: 1 }],
+  } }));
+  await seedCart(page);
+  await fillShippingAddress(page);
+  await page.getByRole('button', { name: /continue to payment/i }).click();
+  await page.getByRole('radio', { name: /^Cash on delivery/i }).click();
+  await page.evaluate(() => {
+    const scope = window as Window & { gtag?: (...args: unknown[]) => void };
+    scope.gtag = (command, _stream, field, callback) => {
+      if (command === 'get' && typeof callback === 'function') {
+        callback(field === 'client_id' ? '111.222' : '1790000000');
+      }
+    };
+  });
+  await page.getByRole('button', { name: /^Place COD Order/ }).click();
+  await expect(page).toHaveURL(/\/thank-you\?orderId=42$/);
+  await expect(page.getByRole('heading', { name: 'Thank you for your order' })).toBeVisible();
 });
 
 test('checkout disables online payment when Cashfree is unavailable', async ({ page }) => {

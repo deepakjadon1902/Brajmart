@@ -55,6 +55,19 @@ it('keeps revocation pending after network failure and retries the same capabili
   expect(fetchMock.mock.calls.every(([, request]) => request.credentials === 'include')).toBe(true);
 });
 
+it('lets checkout continue while the browser consent grant is still pending', async () => {
+  vi.useFakeTimers();
+  let finishGrant: ((response: { ok: boolean; status: number }) => void) | undefined;
+  fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finishGrant = resolve; }));
+  const request = issueAnalyticsConsentGrant();
+  const checkoutWait = waitForAnalyticsConsentGrant();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(await checkoutWait).toBe(false);
+  finishGrant?.({ ok: true, status: 204 });
+  expect(await request).toBe(true);
+  expect(await waitForAnalyticsConsentGrant()).toBe(true);
+});
+
 it('serializes accept and withdrawal so a late grant response cannot undo withdrawal', async () => {
   let finishGrant: ((value: { ok: boolean; status: number }) => void) | undefined;
   fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finishGrant = resolve; }));

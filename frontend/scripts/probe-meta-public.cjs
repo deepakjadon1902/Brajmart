@@ -3,7 +3,7 @@ const { JSDOM } = require('jsdom');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const assert = require('node:assert/strict');
-const { consentVersion, metaPixelId } = require('../tracking-config.json');
+const { consentVersion, ga4MeasurementId, metaPixelId } = require('../tracking-config.json');
 
 // Only public JS/HTML is downloaded. Browser transport is intercepted before
 // navigation, so synthetic events cannot reach Meta, Google or the store API.
@@ -31,6 +31,8 @@ const bootstrap = (html) => {
     ...(deployedHtml ? { deployed: bootstrap(deployedHtml) } : {}),
     local: bootstrap(readFileSync(resolve(__dirname, '../index.html'), 'utf8')
       .replace('"__BRAJMART_CONSENT_VERSION__"', JSON.stringify(consentVersion))
+      .replace('"__BRAJMART_GA4_MEASUREMENT_ID__"', JSON.stringify(ga4MeasurementId))
+      .replace('"__BRAJMART_LEGACY_GTM__"', 'false')
       .replace('"__BRAJMART_META_PIXEL_ID__"', JSON.stringify(metaPixelId))),
   };
   const failures = [];
@@ -122,6 +124,18 @@ const bootstrap = (html) => {
           const eventsBeforeSearch = blockedPixelRequests.length;
           await page.evaluate(() => history.pushState({}, '', '/search?q=isolated-test-query'));
           await page.waitForTimeout(500);
+          const eventsAfterSearch = blockedPixelRequests.length;
+          const hasManualPageViews = await page.evaluate(() => {
+            if (typeof window.__brajmartTrackMetaPageView !== 'function') return false;
+            window.__brajmartTrackMetaPageView();
+            history.pushState({}, '', '/collections/japa-meditation');
+            window.__brajmartTrackMetaPageView();
+            window.__brajmartTrackMetaPageView();
+            return true;
+          });
+          if (hasManualPageViews) {
+            await page.waitForTimeout(700);
+          }
           const finalQueueLength = await page.evaluate(() => window.fbq.queue?.length);
           console.log(JSON.stringify({ version, viewport: mobile ? 'mobile' : 'desktop', sdkRequests, homepageEvents, interceptedPixelEvents: blockedPixelRequests, bootstrapQueueLength, finalQueueLength, sdkCalls, otherRequests, warnings, errors }));
           try {
@@ -132,7 +146,16 @@ const bootstrap = (html) => {
             assert.equal(blockedPixelRequests.find((event) => event.event === 'AddToCart')?.eventId, 'isolated-audit-cart', 'the SDK must transmit the event ID for deduplication');
             assert.ok(blockedPixelRequests.every((event) => event.pixel === metaPixelId && event.event?.toLowerCase() !== 'purchase'), 'Purchase and foreign pixels must never reach transport');
             assert.ok(!sdkCalls.some((args) => args[0] === 'init'), 'a second initialization must be blocked');
-            assert.equal(blockedPixelRequests.length, eventsBeforeSearch, 'the SDK must not send a Pixel event after navigating to search');
+            assert.equal(eventsAfterSearch, eventsBeforeSearch, 'the SDK must not send a Pixel event after navigating to search');
+            if (hasManualPageViews) {
+              const eventsAfterNavigation = blockedPixelRequests.slice(eventsAfterSearch);
+              assert.equal(eventsAfterNavigation.length, 1, 'a public route must emit one PageView');
+              assert.equal(eventsAfterNavigation[0].event, 'PageView');
+              // Meta's protected data settings can reduce the reported URL to its origin.
+              const pageUrl = new URL(eventsAfterNavigation[0].pageUrl);
+              assert.equal(pageUrl.origin, 'https://www.brajmart.com');
+              assert.ok(['/', '/collections/japa-meditation'].includes(pageUrl.pathname));
+            }
             assert.ok(!sdkRequests.includes('Legacy GTM'), 'legacy GTM must stay disabled');
             assert.ok(!otherRequests.some((request) => request.containsPurchase), 'automatic gateway requests must not bypass the Purchase guard');
           } catch (error) {

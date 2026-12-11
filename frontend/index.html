@@ -33,10 +33,14 @@
         var loaded = false;
         var googleConsentGranted = false;
         var metaConsentRevoked = false;
+        var lastMetaPagePath = '';
         var BRAJMART_CONSENT_VERSION = "__BRAJMART_CONSENT_VERSION__";
         var BRAJMART_GA4_MEASUREMENT_ID = "__BRAJMART_GA4_MEASUREMENT_ID__";
+        var isPrivateTrackingPath = function (pathname) {
+          return /^\/(?:account|admin|profile|orders|my-orders|oauth(?:-callback)?|verify-email|verify-otp|forgot-password|payment-status|thank-you|track-orders?|search|cart\/(?:recover|unsubscribe)|email\/unsubscribe)(?:\/|$)/i.test(pathname);
+        };
         var isExcludedMarketingRoute = function () {
-          return window.__brajmartIsRecoveryRoute || /^\/search\/?$/.test(window.location.pathname);
+          return window.__brajmartIsRecoveryRoute || isPrivateTrackingPath(window.location.pathname);
         };
         var loadScript = function (src) {
           var script = document.createElement('script');
@@ -60,6 +64,16 @@
           return cookieValue === 'accepted:' + BRAJMART_CONSENT_VERSION;
         };
         var BRAJMART_META_PIXEL_ID = "__BRAJMART_META_PIXEL_ID__";
+        var trackMetaPageView = function () {
+          if (isExcludedMarketingRoute()) {
+            lastMetaPagePath = '';
+            return;
+          }
+          var pathname = window.location.pathname;
+          if (!hasOptionalConsent() || typeof window.fbq !== 'function' || lastMetaPagePath === pathname) return;
+          window.fbq('trackSingle', BRAJMART_META_PIXEL_ID, 'PageView');
+          lastMetaPagePath = pathname;
+        };
         (function () {
           var getMetaPixelUrl = function (value) {
             try {
@@ -76,16 +90,12 @@
               return /(^|\.)(google-analytics\.com|googleadservices\.com|google\.com|doubleclick\.net)$/.test(url.hostname) && /collect|conversion/.test(url.pathname) ? url : null;
             } catch (error) { return null; }
           };
-          var isPrivateGooglePath = function (pathname) {
-            return /^\/(search|admin|profile|oauth(?:-callback)?|verify-email|verify-otp|payment-status|track-orders)(\/|$)/.test(pathname) ||
-              /^\/(forgot-password|cart\/(recover|unsubscribe)|email\/unsubscribe)(\/|$)/.test(pathname);
-          };
-          var includesPrivateGoogleUrl = function (params) {
+          var includesPrivateStorefrontUrl = function (params) {
             return Array.from(params.values()).some(function (value) {
               if (!/^https?:\/\//i.test(value)) return false;
               try {
                 var url = new URL(value);
-                return url.origin === window.location.origin && isPrivateGooglePath(url.pathname);
+                return url.origin === window.location.origin && isPrivateTrackingPath(url.pathname);
               } catch (error) { return false; }
             });
           };
@@ -120,10 +130,10 @@
               if (typeof data === 'string') data.split(/\r?\n/).forEach(function (line) { googleParams.push(new URLSearchParams(line)); });
               else if (data && typeof data.get === 'function' && typeof data.values === 'function') googleParams.push(data);
               return googleParams.some(function (params) {
-                return includesPrivateGoogleUrl(params) ||
+                return includesPrivateStorefrontUrl(params) ||
                   String(params.get('en') || '').trim().toLowerCase() === 'purchase' ||
                   (/\/17517087439\/?$/.test(googleUrl.pathname) && params.get('label') === 'al0OCM6NiK8cEM-V5qBB');
-              }) || ((window.__brajmartIsRecoveryRoute || isPrivateGooglePath(window.location.pathname)) &&
+              }) || (isExcludedMarketingRoute() &&
                 !googleParams.some(function (params) { return params.has('dl') || params.has('url'); }));
             }
             var url = getMetaPixelUrl(value);
@@ -133,7 +143,8 @@
               : data && typeof data.getAll === 'function' ? data : null;
             var sources = bodyParams ? [url.searchParams, bodyParams] : [url.searchParams];
             return sources.some(function (params) {
-              return params.getAll('id').some(function (id) { return id !== BRAJMART_META_PIXEL_ID; }) ||
+              return includesPrivateStorefrontUrl(params) ||
+                params.getAll('id').some(function (id) { return id !== BRAJMART_META_PIXEL_ID; }) ||
                 params.getAll('ev').some(function (event) { return String(event).trim().toLowerCase() === 'purchase'; });
             });
           };
@@ -272,6 +283,8 @@
           t.src=v;s=b.getElementsByTagName(e)[0];
           s.parentNode.insertBefore(t,s)}(window, document,'script',
           'https://connect.facebook.net/en_US/fbevents.js');
+          // React Router calls the PageView hook after navigation has committed.
+          window.fbq.disablePushState = true;
           window.fbq('set', 'autoConfig', false, BRAJMART_META_PIXEL_ID);
           window.fbq('init', BRAJMART_META_PIXEL_ID);
           (function () {
@@ -311,7 +324,7 @@
             window.fbq = guardedFbq;
             window._fbq = guardedFbq;
           })();
-          window.fbq('trackSingle', BRAJMART_META_PIXEL_ID, 'PageView');
+          trackMetaPageView();
 
           // Enable only after the account's conflicting tags have been cleaned up.
           var legacyGtmEnabled = "__BRAJMART_LEGACY_GTM__" === true;
@@ -332,6 +345,10 @@
           }
         };
         window.__brajmartLoadMarketing = loadMarketing;
+        window.__brajmartTrackMetaPageView = function () {
+          loadMarketing();
+          trackMetaPageView();
+        };
         window.__brajmartRevokeMarketing = function () {
           googleConsentGranted = false;
           window.gtag('consent', 'update', {

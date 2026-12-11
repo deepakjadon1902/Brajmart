@@ -44,6 +44,12 @@ const transactionConnection = {
 };
 db.isDbConnected = () => state.connected;
 db.dbQuery = async (sql, params = []) => {
+  if (sql.includes('FROM google_purchase_events AS delivery')) {
+    assert.deepEqual(params, ['G-ISOLATED']);
+    assert.match(sql, /consent\.status = 'active'/);
+    assert.match(sql, /LIMIT 8/);
+    return state.retryCandidates || [];
+  }
   if (sql.includes('FROM orders')) return state.order ? [state.order] : [];
   if (sql.includes('FROM payment_status ps')) return state.paidRows;
   if (sql.includes('FROM payments')) return state.paidRows;
@@ -60,7 +66,7 @@ db.withDbTransaction = async (operation) => {
   try { return await operation(transactionConnection); }
   finally { release(); }
 };
-const { sendVerifiedGooglePurchaseForOrder, captureGoogleOrderContext, buildGooglePurchaseParams } = require('../src/lib/googlePurchases');
+const { sendVerifiedGooglePurchaseForOrder, captureGoogleOrderContext, buildGooglePurchaseParams, retryGooglePurchaseDeliveries } = require('../src/lib/googlePurchases');
 const cashfreeToken = 'cf_12345678-1234-1234-1234-1234567890ab';
 beforeEach(() => {
   transactionQueue = Promise.resolve();
@@ -232,6 +238,27 @@ test('Cashfree retries failed analytics delivery and skips a successfully submit
   assert.equal((await sendVerifiedGooglePurchaseForOrder(42, '90001', cashfreeToken)).reason, 'duplicate_purchase_event');
   assert.equal(state.calls.length, 2);
   assert.equal(state.gatewayCalls, 4);
+});
+
+test('the background retry preserves transaction identity and rechecks consent after selecting the order', async () => {
+  prepareCashfree();
+  state.httpError = true;
+  assert.equal((await sendVerifiedGooglePurchaseForOrder(42, '90001', cashfreeToken)).ok, false);
+  assert.equal(state.event.status, 'failed');
+  state.httpError = false;
+  state.event.updated_epoch -= 60;
+  state.retryCandidates = [{ order_id: 42 }];
+  state.grants[0].status = 'revoked';
+  await retryGooglePurchaseDeliveries();
+  assert.equal(state.calls.length, 1);
+
+  state.grants[0].status = 'active';
+  await retryGooglePurchaseDeliveries();
+  assert.equal(state.event.status, 'submitted');
+  assert.equal(state.calls.length, 2);
+  assert.deepEqual(state.calls[1], state.calls[0]);
+  await retryGooglePurchaseDeliveries();
+  assert.equal(state.calls.length, 2);
 });
 test('COD is sent only after an administrator-confirmed collected payment is stored as paid', async () => {
   const transactionId = prepareCod();

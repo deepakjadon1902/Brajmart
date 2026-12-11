@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { slugify } from './catalog-validation.mjs';
 
 const root = process.cwd();
 const dist = path.join(root, 'dist');
@@ -22,7 +23,13 @@ const readSitemapLocations = async (filename) => {
 const productLocations = await readSitemapLocations('sitemap-products.xml');
 const productLocationSet = new Set(productLocations.map((url) => url.pathname.replace(/\/$/, '') || '/'));
 const categoryLocations = await readSitemapLocations('sitemap-categories.xml');
-assert(categoryLocations.length === 36, `Expected 36 category URLs, found ${categoryLocations.length}`);
+assert(categoryLocations.length > 0, 'Category sitemap contains no catalog pages');
+const catalogPage = await fs.readFile(path.join(dist, 'products', 'index.html'), 'utf8');
+const catalog = JSON.parse(catalogPage.match(/window\.__BRAJMART_INITIAL_DATA__=(\{[\s\S]*?\});<\/script>/)?.[1] || '{}');
+const knownCategoryPaths = new Set((catalog.categories || []).flatMap((category) => {
+  const categoryPath = `/category/${slugify(category.name)}`;
+  return [categoryPath, ...(category.subcategories || []).map((subcategory) => `${categoryPath}/${slugify(subcategory.name)}`)];
+}));
 const robotsTxt = await fs.readFile(path.join(dist, 'robots.txt'), 'utf8');
 assert(robotsTxt.includes('Sitemap: https://www.brajmart.com/sitemap-index.xml'), 'robots.txt does not reference the current sitemap index');
 assert(!/Disallow:\s*\/category(?:\/|\s|$)/im.test(robotsTxt), 'robots.txt blocks category landing pages');
@@ -69,22 +76,18 @@ for (const url of categoryLocations) {
   let routeProductCount = 0;
   try { routeProductCount = JSON.parse(initialDataMatch?.[1] || '{}').products?.length || 0; } catch { /* report through the markup assertions below */ }
   assert(schemaTypes.includes('BreadcrumbList'), `${route} has no BreadcrumbList schema`);
-  if (routeProductCount > 0) {
-    assert(collection?.mainEntity?.['@type'] === 'ItemList', `${route} has products but no CollectionPage ItemList schema`);
-    assert((collection.mainEntity.itemListElement || []).length > 0, `${route} has products but an empty CollectionPage ItemList`);
-    for (const item of collection.mainEntity.itemListElement || []) {
-      const itemUrl = new URL(item.url);
-      assert(productLocationSet.has(itemUrl.pathname.replace(/\/$/, '')), `${route} ItemList references an unknown product: ${item.url}`);
-    }
-  } else {
-    assert(!collection, `${route} has no catalog products but emits CollectionPage ItemList schema`);
-    assert(html.includes('This collection is still being arranged'), `${route} has no product list or empty-collection message`);
+  assert(routeProductCount > 0, `${route} is empty but appears in the sitemap`);
+  assert(collection?.mainEntity?.['@type'] === 'ItemList', `${route} has products but no CollectionPage ItemList schema`);
+  assert((collection.mainEntity.itemListElement || []).length > 0, `${route} has products but an empty CollectionPage ItemList`);
+  for (const item of collection.mainEntity.itemListElement || []) {
+    const itemUrl = new URL(item.url);
+    assert(productLocationSet.has(itemUrl.pathname.replace(/\/$/, '')), `${route} ItemList references an unknown product: ${item.url}`);
   }
 
   for (const match of html.matchAll(/<a\b[^>]*href="([^"]+)"/gi)) {
     const target = new URL(match[1].replaceAll('&amp;', '&'), url.origin);
     if (target.pathname.startsWith('/category/')) {
-      assert(categoryLocations.some((categoryUrl) => categoryUrl.pathname.replace(/\/$/, '') === target.pathname.replace(/\/$/, '')), `${route} links to an unknown category: ${target.href}`);
+      assert(knownCategoryPaths.has(target.pathname.replace(/\/$/, '')), `${route} links to an unknown category: ${target.href}`);
     }
     if (target.pathname.startsWith('/product/')) {
       assert(productLocationSet.has(target.pathname.replace(/\/$/, '')), `${route} links to an unknown product: ${target.href}`);
@@ -113,14 +116,20 @@ for (const marker of ['SEO Verification Prasadam', 'SKU-VERIFY-1', '₹199', 'In
 
 const queryCollection = await render('/products?purpose=daily-puja', data);
 const queryCollectionOutput = `${queryCollection.head}\n${queryCollection.appHtml}`;
-assert(queryCollectionOutput.includes('href="https://www.brajmart.com/products?purpose=daily-puja"'), 'Purpose collection canonical did not preserve its query URL');
+assert(queryCollectionOutput.includes('href="https://www.brajmart.com/collections/daily-puja"'), 'Legacy purpose URL did not canonicalize to its landing page');
 const filteredCollection = await render('/products?purpose=daily-puja&min=100', data);
 const filteredCollectionOutput = `${filteredCollection.head}\n${filteredCollection.appHtml}`;
-assert(filteredCollectionOutput.includes('href="https://www.brajmart.com/products?purpose=daily-puja"'), 'Filtered collection canonical did not point to its stable purpose URL');
+assert(filteredCollectionOutput.includes('href="https://www.brajmart.com/collections/daily-puja"'), 'Filtered collection canonical did not point to its stable purpose URL');
 assert(filteredCollectionOutput.includes('content="noindex,follow"'), 'Filtered collection did not receive noindex,follow');
 const categoryFilter = await render('/products?category=Prasadam', data);
 const categoryFilterOutput = `${categoryFilter.head}\n${categoryFilter.appHtml}`;
 assert(categoryFilterOutput.includes('href="https://www.brajmart.com/category/prasadam"'), 'Category filter did not canonicalize to its dedicated category route');
+
+const collectionDocument = await fs.readFile(path.join(dist, 'collections/japa-meditation/index.html'), 'utf8');
+assert(collectionDocument.includes('href="https://www.brajmart.com/collections/japa-meditation"'), 'Prerendered collection is missing its canonical');
+assert(/<h1[^>]*>Japa &amp; Meditation<\/h1>/.test(collectionDocument), 'Prerendered collection is missing its landing content');
+const clientShell = await fs.readFile(path.join(dist, 'spa.html'), 'utf8');
+assert(clientShell.includes('<div id="root"></div>') && clientShell.includes('content="noindex, nofollow"'), 'SPA shell must mount directly without indexing homepage markup');
 
 for (const name of ['sitemap.xml', 'sitemap-index.xml', 'sitemap-products.xml', 'sitemap-categories.xml', 'sitemap-pages.xml', 'sitemap-blog.xml']) {
   const xml = await fs.readFile(path.join(dist, name), 'utf8');

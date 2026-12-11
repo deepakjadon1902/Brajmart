@@ -35,10 +35,28 @@ Google requires accurate product data and valid identifiers; `identifier_exists=
 - **142 products** are flagged for business verification of claims such as origin, authenticity, ingredients, materials, natural/pure/handcrafted statements, health claims, or other descriptive assertions. This is a heuristic review queue, not a finding that statements are false.
 - **34 products** have selectable variants without distinct stable variant identifiers and directly selectable landing URLs.
 - Two duplicate SKU pairs remain: SKU `25` on `girls-blue-floral-radha-rani-inspired-lehenga-choli-set` and `janmashtami-special-kanha-shringar`; SKU `BM-000384` on `radha-kund-dark-tilak` and `radha-kund-dark-tilak-brajmart`.
-- The feed generator marks a product ineligible if any completeness issue remains. Its phrase-based product-claim flag also blocks matching claims without a reviewed-claim approval field. After the owner verifies claims, the process will need either accurate catalog copy or a narrowly scoped, auditable owner-approved feed workflow; no claim was approved here.
+- The feed generator excludes products with unresolved completeness issues. Flagged copy requires an owner review whose SHA-256 matches the current title and description. Changing either field requires a fresh review.
 - Public shipping and returns promises have separate owner verification needs in [`final-business-owner-verification-queue.md`](./final-business-owner-verification-queue.md). The account does not yet have verified shipping/return settings.
 
 The detailed per-product rows are in [`seo-product-feed-audit.csv`](./seo-product-feed-audit.csv); source-to-feed mapping is in [`seo-merchant-center-field-map.csv`](./seo-merchant-center-field-map.csv). Do not populate any missing field by inference.
+
+## Generate a pilot feed
+
+Run `npm run build` and then `npm run generate:merchant-feed` to refresh the
+eligibility CSV and obtain the copy hash for each flagged product. Keep the
+review JSON with your business records. Use real public product slugs as the keys
+under `products`. Record verified `condition`, `brand`, `gtin`, `mpn` or
+`identifierExists` values as applicable. Add a `reference` to the business
+record used to verify those fields. Use strings for identifiers to preserve
+leading zeroes.
+
+For a product with flagged claims, add a `claimReview` object containing
+`contentSha256` from the current CSV row and a `reference` to the approval or
+supplier evidence for that copy. Start with a few in-stock products with simple
+offers and complete evidence. Run `npm run generate:merchant-feed -- path/to/review.json`
+and then `npm run validate:merchant-feed`. The feed uses the stable catalog
+product IDs used by the storefront's ecommerce events. The generator creates a
+feed when at least one product qualifies.
 
 ## Safe owner workflow after the data is ready
 
@@ -46,7 +64,7 @@ The detailed per-product rows are in [`seo-product-feed-audit.csv`](./seo-produc
 2. Reconcile product names, descriptions, current prices, availability, images, condition, product brand/GTIN/MPN, and variants against source records. Record the evidence and reviewer for each approved item.
 3. Resolve the duplicate SKUs and 34 variant modeling gaps. Confirm every product URL, visible offer, and image matches its feed row.
 4. Configure shipping and return policies using the owner-approved operational terms. Make the account settings consistent with checkout and the public shipping/return pages.
-5. In a clean local build using approved non-production catalog input, run `npm run generate:merchant-feed` and inspect the refreshed audit. Then run `npm run validate:merchant-feed`. A local validator checks XML format and required fields; it does not establish policy compliance, account approval, image fetchability, or item eligibility at Google.
+5. Generate and validate the pilot feed using the reviewed product data. Check landing pages, images, and offers against the current public catalog before submission.
 6. Keep the file local for review. Upload or schedule a feed only after separate explicit authorization and a final review of the exact 355-row eligibility report and Merchant Center destination.
 7. After an authorized submission, inspect Merchant Center product diagnostics for disapprovals, price/availability mismatches, shipping/return issues, image fetch failures, and account-level problems. No submission or diagnostic review happened here. [Google product disapproval guidance](https://support.google.com/merchants/answer/13693497)
 

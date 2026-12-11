@@ -35,7 +35,17 @@ const render = async () => {
       createRoot(root).render(<AppErrorFallback error={loadError} recovering={recoverFromModuleLoadError(loadError)} />);
       return;
     }
-    hydrateRoot(root, application);
+    const { pathname, search } = window.location;
+    const isCatalogListing = /^\/(?:products|shop)\/?$/.test(pathname) || pathname.startsWith('/collections/');
+    const listingFilters = ['category', 'tag', 'purpose', 'min', 'max', 'rating', 'availability', 'sort'];
+    const params = new URLSearchParams(search);
+    if (isCatalogListing && listingFilters.some((filter) => params.has(filter)
+      && !(filter === 'purpose' && pathname.startsWith('/collections/')))) {
+      // The static listing was rendered without these filters.
+      createRoot(root).render(application);
+    } else {
+      hydrateRoot(root, application);
+    }
   } else {
     createRoot(root).render(application);
   }

@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useProductStore } from '@/store/productStore';
 import { Search as SearchIcon, ArrowLeft } from 'lucide-react';
@@ -11,52 +11,23 @@ import AnnouncementBar from '@/components/layout/AnnouncementBar';
 import Navbar from '@/components/layout/Navbar';
 import Footer from '@/components/layout/Footer';
 import { compareProductsByQuality } from '@/utils/productPresentation';
-import { trackMetaPixelEvent } from '@/lib/metaPixel';
+import { rankProductSearch } from '@/lib/productSearch';
 
 const SearchPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [query, setQuery] = useState(searchParams.get('q') || '');
-  const { searchProducts, products, loading, lastFetchedAt, error, loadFromApi } = useProductStore();
-  const trackedSearchRef = useRef('');
-  const results = query.length >= 2 ? [...searchProducts(query)].sort(compareProductsByQuality) : [];
-  const featuredProducts = [...products].sort(compareProductsByQuality).slice(0, 8);
+  const query = searchParams.get('q') || '';
+  const setQuery = (q: string) => setSearchParams(q ? { q } : {}, { replace: true });
+  const { products, loading, lastFetchedAt, error, loadFromApi } = useProductStore();
+  const hasQuery = query.trim().length >= 2;
+  const loadingCatalog = products.length === 0 && (loading || (!lastFetchedAt && !error));
+  const results = useMemo(() => rankProductSearch(products, query), [products, query]);
+  const resultCount = `${results.length} ${results.length === 1 ? 'result' : 'results'}`;
+  const featuredProducts = useMemo(() => [...products].sort(compareProductsByQuality).slice(0, 8), [products]);
 
   useEffect(() => {
     if (products.length > 0 || loading || lastFetchedAt > 0) return;
     loadFromApi({ force: true }).catch(() => undefined);
   }, [lastFetchedAt, loadFromApi, loading, products.length]);
-
-  // Keep local state in sync if the URL query param changes (e.g. navbar search)
-  useEffect(() => {
-    const q = searchParams.get('q') || '';
-    if (q !== query) setQuery(q);
-  }, [searchParams]);
-
-  // Keep URL in sync as the user types/searches on this page
-  useEffect(() => {
-    if (query) {
-      setSearchParams({ q: query }, { replace: true });
-    } else if (searchParams.get('q')) {
-      setSearchParams({}, { replace: true });
-    }
-  }, [query]);
-
-  useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2 || trackedSearchRef.current === term.toLowerCase()) return;
-    const timer = window.setTimeout(() => {
-      trackedSearchRef.current = term.toLowerCase();
-      try {
-        const recent = JSON.parse(sessionStorage.getItem('brajmart-last-search-track') || '{}');
-        if (recent?.term === term.toLowerCase() && Date.now() - Number(recent?.at || 0) < 3000) return;
-        sessionStorage.setItem('brajmart-last-search-track', JSON.stringify({ term: term.toLowerCase(), at: Date.now() }));
-      } catch {
-        // Search analytics should not affect browsing.
-      }
-      trackMetaPixelEvent('Search', { content_type: 'product' });
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [query]);
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-background pb-20 md:pb-0">
@@ -74,6 +45,7 @@ const SearchPage = () => {
             type="search"
             value={query}
             onChange={e => setQuery(e.target.value)}
+            maxLength={160}
             placeholder="Search Prasadam, Books, Shringar, Malas..."
             aria-label="Search products"
             enterKeyHint="search"
@@ -82,7 +54,7 @@ const SearchPage = () => {
         </form>
 
         {/* Quick search chips */}
-        {query.length < 2 && (
+        {!hasQuery && (
           <div className="flex flex-wrap gap-2 justify-center mb-8">
             {['Prasadam', 'Bhagavad Gita', 'Tulsi Mala', 'Ghee', 'Incense', 'Dhoti'].map(t => (
             <button key={t} onClick={() => setQuery(t)} className="min-h-11 px-4 py-1.5 rounded-full border border-border bg-card text-sm hover:border-gold hover:text-saffron transition-colors">
@@ -93,12 +65,12 @@ const SearchPage = () => {
         )}
 
         {/* Results */}
-        {query.length >= 2 && (
+        {hasQuery && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
             <p className="text-sm text-muted-foreground mb-4" aria-live="polite">
-              {loading ? `Searching for “${query}”…` : error && products.length === 0 ? 'Search results are temporarily unavailable.' : `${results.length} results for “${query}”`}
+              {loadingCatalog ? `Searching for “${query}”…` : error && products.length === 0 ? 'Search results are temporarily unavailable.' : `${resultCount} for “${query}”`}
             </p>
-            {loading ? (
+            {loadingCatalog ? (
               <ProductGridSkeleton count={8} />
             ) : error && products.length === 0 ? (
               <CatalogLoadError onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }} />
@@ -117,10 +89,10 @@ const SearchPage = () => {
         )}
 
         {/* Featured products when no search */}
-        {query.length < 2 && (
+        {!hasQuery && (
           <div>
             <h2 className="font-cinzel text-lg font-bold text-foreground mb-4 text-center">Featured Products</h2>
-            {loading ? (
+            {loadingCatalog ? (
               <ProductGridSkeleton count={8} />
             ) : error && products.length === 0 ? (
               <CatalogLoadError onRetry={() => { void loadFromApi({ force: true }).catch(() => undefined); }} />

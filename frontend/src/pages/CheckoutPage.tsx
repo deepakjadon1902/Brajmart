@@ -8,6 +8,7 @@ import { useAuthStore } from '@/store/authStore';
 import { Address } from '@/store/orderStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { formatPrice } from '@/utils/formatPrice';
+import { getCatalogProductId } from '@/utils/productPresentation';
 import { toast } from 'sonner';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
 import Navbar from '@/components/layout/Navbar';
@@ -177,6 +178,7 @@ const CheckoutPage = () => {
   const trackedCheckoutEvents = useRef(new Set<string>());
   const readyShippingSignature = useRef('');
   const readyPaymentSignature = useRef('');
+  const confirmedCodOrder = useRef(false);
 
   const freeShippingThreshold = Number(settings.freeShippingThreshold) > 0 ? Number(settings.freeShippingThreshold) : DEFAULT_FREE_SHIPPING_THRESHOLD;
   const { shippingFee } = settings;
@@ -334,10 +336,10 @@ const CheckoutPage = () => {
   }, items.length > 0 && step < 2 && !processing);
 
   const checkoutMetaParams = useCallback(() => ({
-    content_ids: items.map((i) => String(i.product.id || i.product.slug || i.product.name)),
+    content_ids: items.map((i) => getCatalogProductId(i.product)),
     content_type: 'product',
     contents: items.map((i) => ({
-      id: String(i.product.id || i.product.slug || i.product.name),
+      id: getCatalogProductId(i.product),
       item_price: Number(i.product.price) || 0,
       quantity: Number(i.quantity) || 1,
     })),
@@ -609,7 +611,7 @@ const CheckoutPage = () => {
 
   const shouldRedirectToCart = items.length === 0 && step < 2;
   useEffect(() => {
-    if (shouldRedirectToCart) navigate('/cart');
+    if (shouldRedirectToCart && !confirmedCodOrder.current) navigate('/cart');
   }, [shouldRedirectToCart, navigate]);
   if (shouldRedirectToCart) return null;
 
@@ -688,7 +690,10 @@ const CheckoutPage = () => {
     }
   };
 
-  const checkoutMetaContext = () => getMetaAttributionContext();
+  const getPurchaseTrackingContext = async () => {
+    const googleAnalytics = await getGooglePurchaseContext();
+    return { ...getMetaAttributionContext(), googleAnalytics };
+  };
 
   const verifyDeliveryPincode = async () => {
     const pincode = String(effectiveShipping.pincode || '').trim();
@@ -796,7 +801,7 @@ const CheckoutPage = () => {
         codAmount: 0,
         couponCode: appliedCoupon?.code || undefined,
       };
-      const purchaseContext = { ...checkoutMetaContext(), googleAnalytics: await getGooglePurchaseContext() };
+      const purchaseContext = await getPurchaseTrackingContext();
       const payload = {
         amount: grandTotal,
         idempotencyKey: getCheckoutIdempotencyKey({
@@ -882,10 +887,11 @@ const CheckoutPage = () => {
           codPincode: effectivePincode,
           codMessage: serviceability?.message || `COD available for ${effectivePincode}`,
           couponCode: appliedCoupon?.code || undefined,
-          metaContext: checkoutMetaContext(),
+          metaContext: await getPurchaseTrackingContext(),
           statusHistory: [{ status: 'confirmed', date: new Date().toISOString(), note: 'Order confirmed with Cash on Delivery' }],
         }) as CreatedOrderResponse;
         const confirmedOrderId = String(order?.orderId || order?._id || order?.id || '');
+        confirmedCodOrder.current = true;
         try {
           sessionStorage.setItem('brajmart-last-success-order', JSON.stringify({
             orderId: confirmedOrderId,
@@ -898,14 +904,14 @@ const CheckoutPage = () => {
               image: item.product.image,
             })),
           }));
+          sessionStorage.removeItem('brajmart-last-bundle');
         } catch {
           // The thank-you page can still load the order by ID.
         }
-        sessionStorage.removeItem('brajmart-last-bundle');
         clearCheckoutDraft(user?.id);
-        clearCart();
         toast.success('COD order confirmed successfully');
         navigate(`/thank-you?orderId=${encodeURIComponent(confirmedOrderId)}`, { replace: true });
+        clearCart();
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : '';
         toast.error(message || 'Unable to confirm COD order. Please try again.');

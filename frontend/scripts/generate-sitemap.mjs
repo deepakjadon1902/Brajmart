@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { getBuildData, SITE_URL, slugify } from './build-data.mjs';
+import { purposeLandingPages } from '../src/lib/purposeLandingPages.mjs';
 
 const publicDir = path.resolve(process.cwd(), 'public');
 const distDir = path.resolve(process.cwd(), 'dist');
@@ -64,6 +65,13 @@ const pages = [
   ...['vrindavan', 'mathura', 'govardhan', 'nandgaon', 'barsana', 'gokul'].map((slug) => `/braj-darshan/${slug}`),
 ].map((pagePath) => ({ path: pagePath, changefreq: pagePath === '/' ? 'daily' : 'monthly', priority: pagePath === '/' ? '1.0' : '0.6' }));
 
+for (const pagePath of purposeLandingPages) {
+  const document = await fs.readFile(path.join(distDir, pagePath.slice(1), 'index.html'), 'utf8').catch(() => '');
+  if (/<meta[^>]+name="robots"[^>]+content="index,follow"/.test(document)) {
+    pages.push({ path: pagePath, changefreq: 'weekly', priority: '0.7' });
+  }
+}
+
 const products = (data.live ? data.products.map((product) => ({
   path: `/product/${slugify(product.slug || product.name)}`,
   lastmod: product.updatedAt || product.updated_at || product.createdAt,
@@ -71,6 +79,14 @@ const products = (data.live ? data.products.map((product) => ({
   priority: '0.8',
 })) : fallbackPaths.filter((item) => item.startsWith('/product/')).map((item) => ({ path: item, lastmod: data.generatedAt, changefreq: 'weekly', priority: '0.8' })))
   .filter((entry) => !entry.path.endsWith('/'));
+
+const populatedCategoryPaths = new Set(data.products.flatMap((product) => {
+  const category = slugify(product.category);
+  if (!category) return [];
+  const root = `/category/${category}`;
+  const subcategory = slugify(product.subcategory);
+  return subcategory ? [root, `${root}/${subcategory}`] : [root];
+}));
 
 const categories = (data.live ? data.categories.flatMap((category) => {
   const categorySlug = slugify(category.name);
@@ -84,7 +100,7 @@ const categories = (data.live ? data.categories.flatMap((category) => {
       priority: '0.7',
     })).filter((entry) => !entry.path.endsWith('/')),
   ];
-}) : fallbackPaths.filter((item) => item.startsWith('/category/')).map((item) => ({ path: item, lastmod: data.generatedAt, changefreq: 'weekly', priority: '0.8' })));
+}).filter((entry) => populatedCategoryPaths.has(entry.path)) : fallbackPaths.filter((item) => item.startsWith('/category/')).map((item) => ({ path: item, lastmod: data.generatedAt, changefreq: 'weekly', priority: '0.8' })));
 
 const blogs = (data.live ? data.blogs.map((post) => ({
   path: `/blog/${slugify(post.slug)}`,

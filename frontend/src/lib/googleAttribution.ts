@@ -9,7 +9,9 @@ export const getGooglePurchaseContext = async (): Promise<GoogleContext> => {
   const measurementId = GOOGLE_MEASUREMENT_ID;
   const base = { measurementId, analyticsConsent: hasCookieConsent() };
   if (!base.analyticsConsent || typeof window === 'undefined') return base;
-  if (!(await waitForAnalyticsConsentGrant())) return base;
+  const grantReady = await waitForAnalyticsConsentGrant();
+  if (!hasCookieConsent()) return { measurementId, analyticsConsent: false };
+  if (!grantReady) return base;
   const gtag = (window as Window & { gtag?: (...args: unknown[]) => void }).gtag;
   if (typeof gtag !== 'function') return base;
   const get = (field: string) => new Promise<string>((resolve) => {
@@ -18,5 +20,6 @@ export const getGooglePurchaseContext = async (): Promise<GoogleContext> => {
     catch { window.clearTimeout(timer); resolve(''); }
   });
   const [clientId, sessionId] = await Promise.all([get('client_id'), get('session_id')]);
+  if (!hasCookieConsent()) return { measurementId, analyticsConsent: false };
   return { ...base, ...(/^\d{1,20}\.\d{1,20}$/.test(clientId) ? { clientId } : {}), ...(/^\d{1,20}$/.test(sessionId) ? { sessionId } : {}) };
 };

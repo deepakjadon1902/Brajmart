@@ -270,3 +270,50 @@ export const sendVerifiedGooglePurchaseForOrder = async (orderId: string | numbe
     }
   }));
 };
+
+export const retryGooglePurchaseDeliveries = async () => {
+  const { measurementId, secret } = config();
+  if (!isDbConnected() || !secret || !/^G-[A-Z0-9]+$/.test(measurementId)) return;
+  const candidates = await dbQuery<{ order_id: string | number }>(
+    `SELECT delivery.order_id
+       FROM google_purchase_events AS delivery
+       JOIN google_order_contexts AS attribution
+         ON attribution.order_id = delivery.order_id AND attribution.grant_id = delivery.grant_id
+       JOIN google_analytics_consent_grants AS consent ON consent.grant_id = delivery.grant_id
+      WHERE attribution.measurement_id = ?
+        AND delivery.event_key = CONCAT(attribution.measurement_id, ':order:', delivery.order_id)
+        AND consent.status = 'active' AND consent.expires_at > UTC_TIMESTAMP()
+        AND delivery.created_at > DATE_SUB(NOW(), INTERVAL 72 HOUR)
+        AND (
+          (delivery.status = 'failed' AND delivery.updated_at <= TIMESTAMPADD(SECOND,
+            -LEAST(3600, 15 * POW(2, LEAST(GREATEST(delivery.attempts - 1, 0), 8))), NOW()))
+          OR (delivery.status IN ('pending', 'sending') AND delivery.updated_at <= DATE_SUB(NOW(), INTERVAL 2 MINUTE))
+        )
+      ORDER BY delivery.updated_at, delivery.event_key
+      LIMIT 8`,
+    [measurementId],
+  );
+  for (const { order_id: orderId } of candidates) {
+    await sendVerifiedGooglePurchaseForOrder(orderId).catch(() => {
+      console.error('Google purchase retry could not be processed.');
+    });
+  }
+};
+
+export const startGooglePurchaseDeliveryRetry = () => {
+  const environment = String(process.env.APP_ENV || process.env.NODE_ENV || '').trim().toLowerCase();
+  if (environment !== 'production') return;
+  let running = false;
+  const timer = setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      await retryGooglePurchaseDeliveries();
+    } catch {
+      console.error('Google purchase retry scan failed.');
+    } finally {
+      running = false;
+    }
+  }, 60_000);
+  timer.unref();
+};

@@ -10,7 +10,7 @@ let dom: JSDOM;
 let fetchSpy: ReturnType<typeof vi.fn>;
 let beaconSpy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  dom = new JSDOM(html, { url: 'https://www.brajmart.com/thank-you?orderId=999', runScripts: 'outside-only' });
+  dom = new JSDOM(html, { url: 'https://www.brajmart.com/checkout', runScripts: 'outside-only' });
   dom.window.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: consentVersion }));
   dom.window.document.cookie = `brajmart-cookie-consent=accepted:${consentVersion}; path=/`;
   fetchSpy = vi.fn().mockResolvedValue({ ok: true }); beaconSpy = vi.fn().mockReturnValue(true);

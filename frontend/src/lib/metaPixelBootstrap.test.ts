@@ -16,7 +16,7 @@ let rawBeacon: ReturnType<typeof vi.fn>;
 
 describe('actual HTML Meta Pixel guards', () => {
   beforeEach(() => {
-    dom = new JSDOM(html, { url: 'https://www.brajmart.com/payment-status/order_Fake', runScripts: 'outside-only' });
+    dom = new JSDOM(html, { url: 'https://www.brajmart.com/', runScripts: 'outside-only' });
     const win = dom.window;
     win.localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version: trackingConfig.consentVersion }));
     win.document.cookie = `brajmart-cookie-consent=accepted:${trackingConfig.consentVersion}; path=/`;
@@ -38,6 +38,7 @@ describe('actual HTML Meta Pixel guards', () => {
   for (const command of ['track', 'trackCustom']) {
     for (const name of ['Purchase', 'purchase', 'PURCHASE', ' Purchase ']) {
       it(`blocks direct fbq ${command} ${name} on a forged success URL`, () => {
+        dom.window.history.pushState({}, '', '/payment-status/order_Fake');
         dom.window.fbq(command, name, { order_id: 42, value: 199.99 });
         expect(rawFbq).not.toHaveBeenCalled();
       });

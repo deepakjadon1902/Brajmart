@@ -48,16 +48,25 @@ const withBrowserConsentLock = <T,>(action: 'accept' | 'withdraw', operation: ()
   return operation();
 };
 
-const consentRequest = (action: 'accept' | 'withdraw') => fetch(`${getApiBase()}/consent/analytics/${action === 'accept' ? 'grant' : 'revoke'}`, {
-  method: 'POST',
-  credentials: 'include',
-  headers: {
-    'Content-Type': 'application/json',
-    'X-Brajmart-Consent-Action': action,
-  },
-  body: '{}',
-  cache: 'no-store',
-});
+const consentRequest = async (action: 'accept' | 'withdraw') => {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 5_000);
+  try {
+    return await fetch(`${getApiBase()}/consent/analytics/${action === 'accept' ? 'grant' : 'revoke'}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Brajmart-Consent-Action': action,
+      },
+      body: '{}',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
+};
 
 const scheduleRevocationRetry = () => {
   if (typeof window === 'undefined' || retryTimer !== null || !hasPendingRevocation()) return;
@@ -133,8 +142,18 @@ export const retryPendingAnalyticsConsentRevocation = () => {
 /** Do not collect client identifiers while a newly accepted grant is still being issued. */
 export const waitForAnalyticsConsentGrant = async () => {
   if (hasPendingRevocation()) return false;
-  if (latestGrantRequest) return latestGrantRequest;
-  return currentGrantState !== 'failed';
+  const pending = latestGrantRequest;
+  if (!pending) return currentGrantState !== 'failed';
+  const revision = consentActionRevision;
+  // The grant request can finish independently of a shopper submitting payment.
+  return new Promise<boolean>((resolve) => {
+    const timer = window.setTimeout(() => resolve(false), 250);
+    const finish = (granted: boolean) => {
+      window.clearTimeout(timer);
+      resolve(granted && revision === consentActionRevision && !hasPendingRevocation());
+    };
+    void pending.then(finish, () => finish(false));
+  });
 };
 
 if (typeof window !== 'undefined') {

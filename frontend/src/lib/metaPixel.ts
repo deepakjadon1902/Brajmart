@@ -3,6 +3,7 @@ import { getApiBase } from './api';
 import { hasCookieConsent } from './cookieConsent';
 import { publishGoogleCommerceIntent, type GoogleCommerceItem } from './googleCommerce';
 import { metaPixelId } from '../../tracking-config.json';
+import { getCatalogProductId } from '@/utils/productPresentation';
 
 type MetaPixelEvent =
   | 'PageView'
@@ -55,6 +56,7 @@ declare global {
   interface Window {
     fbq?: (...args: unknown[]) => void;
     __brajmartLoadMarketing?: () => void;
+    __brajmartTrackMetaPageView?: () => void;
   }
 }
 
@@ -234,11 +236,12 @@ export const trackMetaPixelEvent = (eventName: MetaPixelEvent, params: MetaPixel
 };
 
 export const productToMetaPixelParams = (product: Product, quantity = 1): MetaPixelParams => {
+  const catalogId = getCatalogProductId(product);
   const safeQuantity = Math.max(1, Number(quantity) || 1);
   const price = toPositiveMetaValue(product.price);
   const value = price === undefined ? undefined : toPositiveMetaValue(price * safeQuantity);
   const contents: MetaPixelParams['contents'] = [{
-    id: String(product.id || product.slug || product.name),
+    id: catalogId,
     quantity: safeQuantity,
   }];
 
@@ -247,7 +250,7 @@ export const productToMetaPixelParams = (product: Product, quantity = 1): MetaPi
   }
 
   const params: MetaPixelParams = {
-    content_ids: [String(product.id || product.slug || product.name)],
+    content_ids: [catalogId],
     content_name: product.name,
     content_type: 'product',
     contents,

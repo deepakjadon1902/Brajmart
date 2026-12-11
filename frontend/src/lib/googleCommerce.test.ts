@@ -98,7 +98,34 @@ it('omits query-bearing sensitive and admin page views and emits a clean public 
   expect(gtag).toHaveBeenCalledWith('event', 'page_view', {
     page_path: '/product/tulsi-mala',
     page_location: `${window.location.origin}/product/tulsi-mala`,
+    page_referrer: '',
     page_title: 'Tulsi Mala',
     send_to: GOOGLE_MEASUREMENT_ID,
   });
+});
+
+it('retains the landing campaign after navigation and drops unapproved query data', async () => {
+  const gtag = vi.fn();
+  state.gtag = gtag;
+  window.history.replaceState({}, '', '/?utm_source=facebook&utm_medium=paid_social&gclid=Test-Click_1&utm_content=test%40example.com');
+  vi.resetModules();
+  try {
+    const { hasCookieConsent: consent } = await import('./cookieConsent');
+    vi.mocked(consent).mockReturnValue(true);
+    const { publishGooglePageView: publish } = await import('./googleCommerce');
+    window.history.replaceState({}, '', '/collections/japa-meditation?email=test%40example.com');
+    expect(publish('/collections/japa-meditation', 'Japa & Meditation', { firstTrackedPage: true })).toBe(true);
+    expect(gtag).toHaveBeenLastCalledWith('event', 'page_view', expect.objectContaining({
+      page_location: `${window.location.origin}/collections/japa-meditation?utm_source=facebook&utm_medium=paid_social&gclid=Test-Click_1`,
+    }));
+    expect(publish('/product/tulsi-mala', 'Tulsi Mala', { previousPath: '/collections/japa-meditation' })).toBe(true);
+    expect(gtag).toHaveBeenLastCalledWith('event', 'page_view', expect.objectContaining({
+      page_location: `${window.location.origin}/product/tulsi-mala`,
+      page_referrer: `${window.location.origin}/collections/japa-meditation`,
+    }));
+    expect(publish('/oauth-callback', 'Sign in')).toBe(false);
+    expect(publish('/thank-you?orderId=42', 'Order')).toBe(false);
+  } finally {
+    window.history.replaceState({}, '', '/');
+  }
 });

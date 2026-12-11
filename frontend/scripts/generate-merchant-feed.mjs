@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,7 +33,11 @@ const xmlEscape = (value) => String(value ?? '')
   .replaceAll('>', '&gt;')
   .replaceAll('"', '&quot;')
   .replaceAll("'", '&apos;');
-const csvCell = (value) => `"${String(value ?? '').replaceAll('"', '""').replace(/\s+/g, ' ').trim()}"`;
+const csvCell = (value) => {
+  const cell = String(value ?? '').replace(/\s+/g, ' ').trim();
+  const safeCell = /^[=+@-]/.test(cell) ? "'" + cell : cell;
+  return `"${safeCell.replaceAll('"', '""')}"`;
+};
 const clean = (value) => String(value ?? '').trim();
 const absoluteHttpsUrl = (value) => {
   try {
@@ -162,14 +167,36 @@ const hasSelectableVariants = (product) => {
   return multipleSizeChoices || multipleSizePrices || multiplePiecePrices || explicitVariantPrices || multipleAttributeTerms || multipleColorImages;
 };
 
-const loadOverrides = async () => {
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const loadOverrides = async (slugs) => {
   const overridePath = process.argv[2] ? path.resolve(process.cwd(), process.argv[2]) : '';
-  if (!overridePath) return {};
+  if (!overridePath) return new Map();
   const parsed = JSON.parse(await fs.readFile(overridePath, 'utf8'));
-  if (!parsed || typeof parsed !== 'object' || !parsed.products || typeof parsed.products !== 'object') {
+  if (!isRecord(parsed) || !isRecord(parsed.products)) {
     throw new Error('Override file must contain a products object keyed by public product slug.');
   }
-  return parsed.products;
+  const products = new Map();
+  for (const [slug, row] of Object.entries(parsed.products)) {
+    if (!slugs.has(slug) || !isRecord(row)) throw new Error(`Invalid Merchant Center review for slug "${slug}".`);
+    const suppliedFields = Object.keys(row);
+    const textFields = ['condition', 'brand', 'gtin', 'mpn', 'reference'];
+    if (suppliedFields.some((key) => ![...textFields, 'identifierExists', 'claimReview'].includes(key))
+      || textFields.some((field) => Object.hasOwn(row, field) && (typeof row[field] !== 'string' || !row[field].trim()))
+      || (Object.hasOwn(row, 'identifierExists') && typeof row.identifierExists !== 'boolean')) {
+      throw new Error(`Invalid attribute in Merchant Center review for "${slug}".`);
+    }
+    if (!row.reference && suppliedFields.some((field) => field !== 'claimReview')) {
+      throw new Error(`The Merchant Center review for "${slug}" requires a source reference.`);
+    }
+    if (Object.hasOwn(row, 'claimReview') && (!isRecord(row.claimReview)
+      || typeof row.claimReview.reference !== 'string' || !row.claimReview.reference.trim()
+      || typeof row.claimReview.contentSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(row.claimReview.contentSha256))) {
+      throw new Error(`Invalid copy review in Merchant Center review for "${slug}".`);
+    }
+    products.set(slug, row);
+  }
+  return products;
 };
 
 const requiredHeaders = [
@@ -186,12 +213,12 @@ if (!folders.length) throw new Error(`No prerendered product pages found in ${pr
 
 const productSitemap = await fs.readFile(path.join(distDir, 'sitemap-products.xml'), 'utf8');
 const sitemapUrls = new Set([...productSitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => canonicalPath(decodeHtml(match[1]))));
-const overrides = await loadOverrides();
+const overrides = await loadOverrides(new Set(folders));
 const rows = [];
 for (const slug of folders) {
   const page = await readPage(slug);
   const { product, productSchema, offer } = page;
-  const overlay = overrides[slug] || {};
+  const overlay = overrides.get(slug) || {};
   const notes = [];
   const completenessIssues = [];
   const canonical = page.canonical;
@@ -217,12 +244,18 @@ for (const slug of folders) {
     : typeof product?.identifierExists === 'boolean' ? product.identifierExists : null;
   const category = categoryFor(product);
   const variants = hasSelectableVariants(product);
-  const id = slug;
+  // Use the same catalog identity as storefront Pixel and GA4 ecommerce events.
+  const id = clean(product?.id);
   const claimPattern = /\b(?:authentic(?:ity)?|genuine|original|pure|organic|certified|blessed|hand[ -]?made|handcrafted|natural|chemical[ -]?free|alcohol[ -]?free|temple[ -]?(?:sourced|authenticated|made)|made in (?:vrindavan|mathura)|sourced (?:from|directly)|iskcon|ayurvedic|health(?:y| benefits?)?|wellness|antioxidant|supports? (?:heart|immune|health|wellness)|boosts? (?:immunity|health|wellness)|relieves? (?:pain|stress|symptoms)|cures? (?:illness|disease)|heals? (?:wounds|skin)|brings? (?:positive energy|peace|prosperity)|promotes? (?:peace|prosperity|wellness))\b|\b100\s*%/gi;
   const contentClaims = [...new Set([...`${title}. ${description}`.matchAll(claimPattern)].map((match) => match[0].toLowerCase()))];
+  const copyHash = contentClaims.length
+    ? createHash('sha256').update(JSON.stringify([title, description])).digest('hex')
+    : '';
+  const claimsApproved = copyHash !== '' && overlay.claimReview?.contentSha256 === copyHash;
 
   if (!product) notes.push('Catalog record not embedded in this prerender; owner must refresh the local build data.');
   if (!product) completenessIssues.push('catalog record missing from prerendered route data');
+  if (!/^[A-Za-z0-9_-]{1,50}$/.test(id)) completenessIssues.push('stable catalog product ID missing or invalid');
   if (!link) completenessIssues.push('canonical product URL missing from matching product sitemap');
   if (!title) completenessIssues.push('title missing');
   if (!description) completenessIssues.push('description missing');
@@ -240,7 +273,9 @@ for (const slug of folders) {
     completenessIssues.push('brand plus GTIN/MPN, or owner-verified identifier_exists=no, needs verification');
   }
   if (variants) completenessIssues.push('selectable variants need distinct identifiers and directly selectable URLs');
-  if (contentClaims.length) completenessIssues.push(`product claims require owner verification: ${contentClaims.join(', ')}`);
+  if (contentClaims.length && !claimsApproved) {
+    completenessIssues.push(`product claims require owner verification: ${contentClaims.join(', ')}`);
+  }
   if (!productSchema) completenessIssues.push('Product JSON-LD missing');
   if (!product?.sku && productSchema?.sku) notes.push('Schema SKU has no matching catalog SKU; remove it before feed use.');
   if (product?.sku && productSchema?.sku !== product.sku) notes.push('Schema SKU differs from the catalog SKU.');
@@ -252,7 +287,10 @@ for (const slug of folders) {
   if (image) notes.push('Image host availability and actual file dimensions were not checked over the network.');
   if (variants) notes.push('Do not submit as one grouped offer until each purchasable variant has verified data and a selectable URL.');
   if (description.length > 0 && description.length < 80) notes.push(`Description is short (${description.length} characters); owner should add only verified product details.`);
-  if (contentClaims.length) notes.push(`Verify claims against business records: ${contentClaims.join(', ')}.`);
+  if (copyHash) {
+    notes.push(`Copy SHA-256: ${copyHash}`);
+    if (!claimsApproved) notes.push(overlay.claimReview ? 'Reviewed copy changed; review the current title and description.' : 'Verify flagged product copy against business records.');
+  }
   if (!imageList.length) notes.push('Product image could not be checked for remote availability or visually verified.');
 
   const rowEligible = completenessIssues.length === 0;
@@ -280,6 +318,7 @@ for (const slug of folders) {
     sku: clean(product?.sku),
     skuIsUnique: product?.skuIsUnique === true,
     contentClaims,
+    claimsApproved,
     title,
     description,
     link,
@@ -322,7 +361,7 @@ for (const row of rows.filter((item) => duplicatePrimaryImages.some(([key]) => k
 }
 
 const idGroups = new Map();
-for (const row of rows) {
+for (const row of rows.filter((item) => item.feedId)) {
   const key = row.feedId.toLowerCase();
   idGroups.set(key, [...(idGroups.get(key) || []), row.slug]);
 }
@@ -405,8 +444,13 @@ const auditCsv = [
 ].join('\n');
 
 await fs.mkdir(docsDir, { recursive: true });
-await fs.writeFile(outputFile, feedXml, 'utf8');
 await fs.writeFile(auditFile, `${auditCsv}\n`, 'utf8');
+if (feedItems.length) {
+  await fs.writeFile(outputFile, feedXml, 'utf8');
+} else {
+  // Remove a previously generated feed so a later publish cannot pick up stale offers.
+  await fs.rm(outputFile, { force: true });
+}
 console.log(JSON.stringify({
   productsAudited: rows.length,
   feedItems: feedItems.length,
@@ -420,14 +464,15 @@ console.log(JSON.stringify({
   productsWithMpn: rows.filter((row) => row.mpn).length,
   productsWithCondition: rows.filter((row) => row.condition).length,
   productsWithShortDescriptions: rows.filter((row) => row.description && row.description.length < 80).length,
-  productsWithUnverifiedClaims: rows.filter((row) => row.contentClaims.length).length,
+  productsWithUnverifiedClaims: rows.filter((row) => row.contentClaims.length && !row.claimsApproved).length,
+  productsWithReviewedClaims: rows.filter((row) => row.claimsApproved).length,
   productsWithDuplicateDescriptions: new Set(duplicateDescriptions.flatMap(([, slugs]) => slugs)).size,
   productsRequiringOwnerVerification: rows.filter((row) => !row.eligible).length,
   duplicateFeedIds: duplicateIds,
   duplicateCatalogSkus: duplicateSkus,
   duplicateProductLinks: duplicateLinks,
   duplicatePrimaryImageGroups: duplicatePrimaryImages,
-  feedValidation: feedChecks.length ? 'failed' : 'passed',
-  output: path.relative(root, outputFile),
+  feedValidation: feedItems.length ? 'passed' : 'no_eligible_items',
+  output: feedItems.length ? path.relative(root, outputFile) : null,
   audit: path.relative(root, auditFile),
 }, null, 2));

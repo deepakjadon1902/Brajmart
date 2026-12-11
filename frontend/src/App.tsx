@@ -192,7 +192,7 @@ export const preloadRouteForPath = (pathname: string) => {
   const preloaders: Array<Promise<unknown>> = [];
 
   if (pathname === '/') preloaders.push(Home.preload());
-  if (pathname === '/products' || pathname === '/shop') preloaders.push(ProductsPage.preload());
+  if (pathname === '/products' || pathname === '/shop' || pathname.startsWith('/collections/')) preloaders.push(ProductsPage.preload());
   if (pathname === '/categories') preloaders.push(CategoriesPage.preload());
   if (pathname.startsWith('/category/')) preloaders.push(CategoryPage.preload());
   if (pathname.startsWith('/product/')) preloaders.push(ProductDetailPage.preload());
@@ -455,6 +455,7 @@ const App = () => {
           <Route path="/product/:slug" element={<ProductDetailPage />} />
           <Route path="/products" element={<ProductsPage />} />
           <Route path="/shop" element={<ProductsPage />} />
+          <Route path="/collections/:collectionPurpose" element={<ProductsPage />} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/blog" element={<BlogPage />} />
           <Route path="/blog/:slug" element={<BlogPostPage />} />

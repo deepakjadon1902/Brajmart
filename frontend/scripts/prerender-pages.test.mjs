@@ -34,14 +34,19 @@ test('all live category and subcategory pages preserve canonical URLs, schema an
     for (const [route, subcategory] of [[root, null], ...(category.subcategories || []).map(sub => [`${root}/${slugify(sub.name)}`, sub])]) {
       const html = await readPage(route);
       const collection = assertHead(html, route).find(schema => schema['@type'] === 'CollectionPage');
-      assert.ok(collection, `CollectionPage schema for ${route}`);
-      assert.ok(sitemap.includes(`<loc>${site}${route}</loc>`), `Missing sitemap entry: ${route}`);
       const expected = catalog.products.filter(product => slugify(product.category) === slugify(category.name)
         && (!subcategory || slugify(product.subcategory) === slugify(subcategory.name)));
-      for (const item of collection.mainEntity.itemListElement) {
-        assert.ok(expected.some(product => item.url === `${site}/product/${product.slug}`), `Wrong category product on ${route}: ${item.url}`);
+      const listed = sitemap.includes(`<loc>${site}${route}</loc>`);
+      assert.equal(listed, expected.length > 0, `Incorrect sitemap inclusion for ${route}`);
+      if (expected.length > 0) {
+        assert.ok(collection?.mainEntity.itemListElement.length, `Missing products on ${route}`);
+        for (const item of collection.mainEntity.itemListElement) {
+          assert.ok(expected.some(product => item.url === `${site}/product/${product.slug}`), `Wrong category product on ${route}: ${item.url}`);
+        }
+      } else {
+        assert.match(html, /<meta[^>]*name="robots"[^>]*content="noindex,follow"/, `Empty category should be noindex: ${route}`);
+        assert.ok(!collection, `Empty category emitted a product list: ${route}`);
       }
-      if (expected.length) assert.ok(collection.mainEntity.itemListElement.length, `Missing products on ${route}`);
       checked++;
     }
   }
@@ -55,7 +60,7 @@ test('all live product pages preserve product content, schema, hydration and sit
     const html = await readPage(route);
     const schema = assertHead(html, route).find(item => item['@type'] === 'Product');
     assert.ok(schema, `Product schema for ${route} (id=${product.id})`);
-    assert.equal(schema.name, product.name, route);
+    assert.equal(schema.name, product.name.replace(/\u0000/g, '').replace(/\s+/g, ' ').trim(), route);
     assert.ok(initialData(html).products.some(entry => entry.id === product.id), `Missing hydration product: ${route}`);
     assert.ok(sitemap.includes(`<loc>${site}${route}</loc>`), `Missing sitemap entry: ${route}`);
   }

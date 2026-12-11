@@ -39,26 +39,29 @@ const routeMeta: Record<string, { title: string; description: string; label: str
 
 const RouteSEO = () => {
   const { pathname } = useLocation();
-  const lastPageView = useRef('');
+  const previousPath = useRef('');
+  const trackedCurrentRoute = useRef(false);
   const meta = routeMeta[pathname];
 
   useEffect(() => {
-    let frame = 0;
+    trackedCurrentRoute.current = false;
     const publish = () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
-        const pageTitle = document.title;
-        const key = `${pathname}:${pageTitle}`;
-        if (key === lastPageView.current) return;
-        if (publishGooglePageView(pathname, pageTitle)) lastPageView.current = key;
+      window.__brajmartTrackMetaPageView?.();
+      if (trackedCurrentRoute.current) return;
+      const published = publishGooglePageView(pathname, document.title, {
+        firstTrackedPage: !previousPath.current,
+        previousPath: previousPath.current,
       });
+      if (published) {
+        previousPath.current = pathname;
+        trackedCurrentRoute.current = true;
+      }
     };
-    const handleConsentUpdate = () => publish();
-    publish();
-    window.addEventListener('brajmart:consent-updated', handleConsentUpdate);
+    const frame = window.requestAnimationFrame(publish);
+    window.addEventListener('brajmart:consent-updated', publish);
     return () => {
-      if (frame) window.cancelAnimationFrame(frame);
-      window.removeEventListener('brajmart:consent-updated', handleConsentUpdate);
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('brajmart:consent-updated', publish);
     };
   }, [pathname]);
 

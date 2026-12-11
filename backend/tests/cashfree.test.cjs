@@ -122,3 +122,69 @@ test('a signed Cashfree success settles, queues shared purchase tracking and sen
   assert.equal(notified, 1);
   assert.deepEqual(tracked, [[orderRow.id, payment.cf_payment_id, token]]);
 });
+
+test('a fast payment can claim tracking after its optional checkout context finishes saving', { timeout: 5000 }, async (t) => {
+  const { createOnlineCheckout } = require('../src/lib/onlineCheckout');
+  const pricing = require('../src/lib/orderPricing');
+  const contact = require('../src/lib/checkoutValidation');
+  const delivery = require('../src/lib/cod');
+  const eta = require('../src/lib/eta');
+  const inventory = require('../src/lib/inventory');
+  const tracking = require('../src/lib/purchaseTracking');
+  let completeCapture;
+  let resolveSent;
+  let capturedCartHash;
+  const sent = new Promise((resolve) => { resolveSent = resolve; });
+  const address = { mobile: '1234567890' };
+  const context = { marketingConsent: true };
+
+  t.mock.method(db, 'isDbConnected', () => true);
+  t.mock.method(db, 'withDbTransaction', async (execute) => execute({
+    query: async (_sql, [key]) => {
+      const cartHash = capturedCartHash;
+      assert.equal(key, 'cashfree:fixture');
+      return [[{ id: 10, cart_hash: cartHash, user_id: null }]];
+    },
+    execute: async (sql, values) => {
+      if (sql.startsWith('INSERT INTO checkout_sessions')) capturedCartHash = values[3];
+      return [{ insertId: 42 }];
+    },
+  }));
+  t.mock.method(contact, 'validateCheckoutOrderContact', () => ({ ok: true, billingAddress: address, shippingAddress: address }));
+  t.mock.method(pricing, 'priceAndValidateOrderItems', async () => ({ ok: true, items: [{ productId: 9 }], itemsSubtotal: 199 }));
+  t.mock.method(pricing, 'getCheckoutSettings', async () => ({}));
+  t.mock.method(pricing, 'computeTotals', () => ({ total: 199, shipping: 0, packaging: 0 }));
+  t.mock.method(delivery, 'resolveCodHandleFee', async () => ({ amount: 0 }));
+  t.mock.method(eta, 'getEtaConfig', async () => ({ max: 5 }));
+  t.mock.method(inventory, 'reserveInventoryForOrder', async () => {});
+  t.mock.method(tracking, 'capturePurchaseOrderContext', (orderId, value) => {
+    assert.equal(orderId, 42);
+    assert.deepEqual(value, context);
+    return new Promise((resolve) => { completeCapture = resolve; });
+  });
+  t.mock.method(db, 'dbQuery', async (sql, values) => {
+    assert.match(sql, /status = 'paid'/);
+    assert.deepEqual(values, [token, 'Cashfree']);
+    return [{ payment_id: payment.cf_payment_id }];
+  });
+  t.mock.method(tracking, 'sendVerifiedPurchaseForOrder', async (...args) => { resolveSent(args); });
+
+  const handler = createOnlineCheckout({
+    method: 'Cashfree', createToken: () => token,
+    prepare: () => async () => ({ paymentSessionId: 'fixture' }),
+    respondToFailure: () => false,
+  });
+  const res = {
+    setHeader: () => {},
+    json: (body) => body,
+    status: (code) => { throw new Error(`Unexpected checkout HTTP ${code}`); },
+  };
+  const response = await handler({
+    body: { order: { items: [] }, customer: { name: 'Fixture', email: 'fixture@example.invalid' }, idempotencyKey: 'fixture', metaContext: context },
+    headers: {},
+  }, res);
+  assert.equal(response.paymentSessionId, 'fixture');
+  assert.equal(db.dbQuery.mock.callCount(), 0);
+  completeCapture();
+  assert.deepEqual(await sent, [42, payment.cf_payment_id, token]);
+});

@@ -29,7 +29,7 @@ test('browser transport guards block Purchase and retain legitimate SDK events',
     // Every external request is intercepted. No tracking or payments reach a service.
     return route.fulfill({ status: 200, contentType: 'application/javascript', body: '' });
   });
-  await page.goto('https://brajmart-meta.test/payment-status/order_Fake?status=paid');
+  await page.goto('https://brajmart-meta.test/checkout');
   await page.evaluate((version) => {
     window.__brajmartLoadMarketing?.();
     if (window.fbq) throw new Error('The Pixel started before consent');
@@ -43,12 +43,14 @@ test('browser transport guards block Purchase and retain legitimate SDK events',
   pixelRequests.length = 0;
   await page.evaluate(async ({ id, other }) => {
     const url = `https://www.facebook.com/tr?id=${id}&ev=Purchase`;
+    history.pushState({}, '', '/payment-status/order_Fake?status=paid');
     window.fbq('track', 'Purchase', { value: 199.99 });
     window.fbq('trackCustom', 'Purchase');
     window.fbq('trackSingle', id, 'Purchase');
     window.fbq('trackSingleCustom', id, 'Purchase');
     window._fbq('track', 'Purchase');
     window.fbq.push('track', 'Purchase');
+    history.replaceState({}, '', '/checkout');
     await fetch(url);
     await fetch(new URL(url));
     await fetch(new Request(url));

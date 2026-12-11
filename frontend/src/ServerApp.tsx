@@ -55,6 +55,7 @@ const ServerApp = () => {
           <Route path="/category/:slug/:subSlug" element={<CategoryPage />} />
           <Route path="/product/:slug" element={<ProductDetailPage />} />
           <Route path="/products" element={<ProductsPage />} />
+          <Route path="/collections/:collectionPurpose" element={<ProductsPage />} />
           <Route path="/about" element={<AboutPage />} />
           <Route path="/blog" element={<BlogPage />} />
           <Route path="/blog/:slug" element={<BlogPostPage />} />

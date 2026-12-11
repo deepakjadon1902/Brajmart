@@ -11,6 +11,7 @@ import PublicBreadcrumbs from '@/components/seo/PublicBreadcrumbs';
 import { useProductStore, categoryToSlug } from '@/store/productStore';
 import { trackMetaPixelEvent } from '@/lib/metaPixel';
 import { FestivalToran } from '@/components/festival/FestivalDecor';
+import { rankProductSearch } from '@/lib/productSearch';
 
 const Navbar = () => {
   const [scrolled, setScrolled] = useState(false);
@@ -26,9 +27,9 @@ const Navbar = () => {
   const { user, isAuthenticated, logout } = useAuthStore();
   const { settings } = useSettingsStore();
   const categories = useProductStore((state) => state.categories);
-  const searchProducts = useProductStore((state) => state.searchProducts);
+  const catalog = useProductStore((state) => state.products);
   const quickSearches = ['Prasadam', 'Bhagavad Gita', 'Prabhupad Books', 'Tulsi Mala', 'Japa Mala'];
-  const liveSuggestions = searchQuery.trim().length >= 2 ? searchProducts(searchQuery).slice(0, 5) : [];
+  const liveSuggestions = React.useMemo(() => rankProductSearch(catalog, searchQuery).slice(0, 5), [catalog, searchQuery]);
   const categorySuggestions = categories
     .filter((category) => category.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
     .slice(0, 3);
@@ -45,17 +46,17 @@ const Navbar = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const term = searchQuery.trim();
+  const openSearch = (query: string) => {
+    const term = query.trim();
     if (!term) return;
     trackMetaPixelEvent('Search', { content_type: 'product' });
-    try {
-      sessionStorage.setItem('brajmart-last-search-track', JSON.stringify({ term: term.toLowerCase(), at: Date.now() }));
-    } catch {
-      // Search tracking should never block navigation.
-    }
+    setSearchFocused(false);
     navigate(`/search?q=${encodeURIComponent(term)}`);
+  };
+
+  const handleSearch = (event: React.FormEvent) => {
+    event.preventDefault();
+    openSearch(searchQuery);
   };
 
   const handleLogout = () => {
@@ -84,14 +85,18 @@ const Navbar = () => {
           )}
         </Link>
 
-        <form onSubmit={handleSearch} className="relative hidden md:flex flex-1 min-w-[360px] max-w-[760px] mx-auto">
+        <form
+          onSubmit={handleSearch}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false); }}
+          className="relative hidden md:flex flex-1 min-w-[360px] max-w-[760px] mx-auto"
+        >
           <div className="flex w-full rounded-md border border-gold/40 overflow-hidden bg-card focus-within:border-saffron transition-colors shadow-sm">
             <input
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               onFocus={() => setSearchFocused(true)}
-              onBlur={() => window.setTimeout(() => setSearchFocused(false), 150)}
+              aria-label="Search products"
               placeholder="Search Prasadam, Gita, Tulsi Mala..."
               className="flex-1 px-4 py-3 text-sm bg-transparent outline-none text-foreground placeholder:text-muted-foreground"
             />
@@ -109,16 +114,7 @@ const Navbar = () => {
                       <button
                         key={term}
                         type="button"
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                          trackMetaPixelEvent('Search', { content_type: 'product' });
-                          try {
-                            sessionStorage.setItem('brajmart-last-search-track', JSON.stringify({ term: term.toLowerCase(), at: Date.now() }));
-                          } catch {
-                            // ignore storage errors
-                          }
-                          navigate(`/search?q=${encodeURIComponent(term)}`);
-                        }}
+                        onClick={() => openSearch(term)}
                         className="rounded-full border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground transition hover:border-gold hover:text-saffron"
                       >
                         {term}
@@ -133,7 +129,7 @@ const Navbar = () => {
                       <p className="mb-2 text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">Products</p>
                       <div className="grid gap-2">
                         {liveSuggestions.map((product) => (
-                          <Link key={product.id} to={`/product/${product.slug}`} className="flex items-center gap-3 rounded-md p-2 hover:bg-muted premium-focus">
+                          <Link key={product.id} to={`/product/${product.slug}`} onClick={() => setSearchFocused(false)} className="flex items-center gap-3 rounded-md p-2 hover:bg-muted premium-focus">
                             <img
                               src={toResponsiveImageUrl(product.image, { width: 80, height: 80, fit: 'contain', quality: 72 })}
                               alt=""
@@ -154,7 +150,7 @@ const Navbar = () => {
                       <p className="mb-2 text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">Categories</p>
                       <div className="flex flex-wrap gap-2">
                         {categorySuggestions.map((category) => (
-                          <Link key={category.id} to={`/category/${categoryToSlug(category.name)}`} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1.5 text-xs font-semibold hover:border-gold premium-focus">
+                          <Link key={category.id} to={`/category/${categoryToSlug(category.name)}`} onClick={() => setSearchFocused(false)} className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1.5 text-xs font-semibold hover:border-gold premium-focus">
                             <BookOpen size={13} /> {category.name}
                           </Link>
                         ))}
@@ -167,19 +163,7 @@ const Navbar = () => {
                     </div>
                   )}
                   <button
-                    type="button"
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                      const term = searchQuery.trim();
-                      if (!term) return;
-                      trackMetaPixelEvent('Search', { content_type: 'product' });
-                      try {
-                        sessionStorage.setItem('brajmart-last-search-track', JSON.stringify({ term: term.toLowerCase(), at: Date.now() }));
-                      } catch {
-                        // ignore storage errors
-                      }
-                      navigate(`/search?q=${encodeURIComponent(term)}`);
-                    }}
+                    type="submit"
                     className="rounded-md bg-maroon px-4 py-2 text-sm font-bold text-white transition hover:bg-saffron"
                   >
                     See all results

@@ -34,3 +34,14 @@ it('does not treat customer emails or malformed IDs as Google client IDs', async
   const context = await getGooglePurchaseContext();
   expect(context.clientId).toBeUndefined(); expect(context.sessionId).toBeUndefined();
 });
+
+it('drops identifiers if consent is withdrawn while the SDK callbacks are pending', async () => {
+  const callbacks: Array<(value: string) => void> = [];
+  (window as GoogleWindow).gtag = (...args) => { callbacks.push(args[3] as (value: string) => void); };
+  const context = getGooglePurchaseContext();
+  await Promise.resolve();
+  vi.mocked(hasCookieConsent).mockReturnValue(false);
+  callbacks[0]('123.456');
+  callbacks[1]('1790000000');
+  expect(await context).toEqual({ measurementId: 'G-CWTBY3XKNW', analyticsConsent: false });
+});

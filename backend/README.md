@@ -131,6 +131,20 @@ to the application database when provisioning Meta Purchase tracking. The migrat
 creates the order context and event deduplication tables if they are missing.
 Cashfree and historical Razorpay orders use these tables after payment verification.
 
+## GA4 purchase delivery
+
+Apply [the Google consent migration](sql/migrate_google_consent_revocation.sql)
+before enabling server-side GA4 purchases. Configure `GA4_MEASUREMENT_ID` to match
+the storefront stream and set `GA4_API_SECRET` in the backend service. Cashfree
+uses the gateway verification result. Cash on delivery uses the admin **Mark
+collected** result and the consented checkout context.
+
+On the production backend, failed GA4 sends and abandoned reservations are
+retried every minute with a bounded batch, a backoff, and the original transaction
+ID. Each retry checks the active consent grant and payment again. A submitted
+status records Google's HTTP acknowledgement. Use the linked GA4 property to
+verify that the event was processed.
+
 ## Render production TypeScript builds
 
 This backend compiles during `postinstall`. With `NODE_ENV=production`, npm

@@ -80,7 +80,8 @@ export const orderItemId = (item: Record<string, unknown>) => {
   const product = item.product && typeof item.product === 'object' && !Array.isArray(item.product)
     ? item.product as Record<string, unknown>
     : item;
-  return cleanString(product.productId || product.id || product._id || item.productId || item.id || item._id || product.slug || item.slug || product.name || item.name);
+  return cleanString(product.productId || product.id || product._id || item.productId || item.id || item._id || product.slug || item.slug || product.name || item.name)
+    .split('::', 1)[0];
 };
 
 const isRazorpayMethod = (value: unknown) => cleanString(value).toLowerCase() === 'razorpay';

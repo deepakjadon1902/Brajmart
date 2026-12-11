@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { hasCookieConsent } from './cookieConsent';
 import { GOOGLE_MEASUREMENT_ID } from './googleAttribution';
 import type { Product } from '@/types/product';
+import { getCatalogProductId } from '@/utils/productPresentation';
 
 export type GoogleCommerceItem = {
   item_id: string;
@@ -91,7 +92,7 @@ export const productToGoogleCommerceItem = (product: Product, quantity = 1, inde
   ].filter(Boolean).join(' / ');
 
   return {
-    item_id: String(product.id || product.slug || product.name || '').split('::')[0],
+    item_id: getCatalogProductId(product),
     item_name: product.name,
     item_category: product.category,
     ...(variant ? { item_variant: variant } : {}),
@@ -233,17 +234,63 @@ export const useTrackGoogleItemList = (products: Product[], itemListId: string, 
   return elementRef;
 };
 
-export const publishGooglePageView = (pathname: string, pageTitle: string) => {
-  const safePath = pathname.split('?')[0].split('#')[0];
-  if (!safePath || safePath === '/search' || /^\/(admin|profile|oauth|verify-email|verify-otp|payment-status|track-orders)(\/|$)/.test(safePath)) return false;
+const privatePagePath = /^\/(?:account|admin|profile|orders|my-orders|oauth(?:-callback)?|verify-email|verify-otp|forgot-password|payment-status|thank-you|track-orders?|search|cart\/(?:recover|unsubscribe)|email\/unsubscribe)(?:\/|$)/i;
+const campaignParameters = [
+  'utm_id', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
+  'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic',
+  'gclid', 'dclid', 'gbraid', 'wbraid', 'gclsrc', 'gad_source', 'gad_campaignid',
+];
+
+const readCampaign = (search: string) => {
+  const query = new URLSearchParams(search);
+  const campaign = new URLSearchParams();
+  for (const name of campaignParameters) {
+    const value = query.get(name);
+    if (value && /^[\p{L}\p{N}_.~ +\-]{1,150}$/u.test(value)) campaign.set(name, value);
+  }
+  return campaign;
+};
+
+// Keep the original campaign in memory so consent given after a route change
+// still attributes the first measured page to the arriving campaign.
+const landingCampaign = typeof window !== 'undefined' && !privatePagePath.test(window.location.pathname)
+  ? readCampaign(window.location.search)
+  : new URLSearchParams();
+
+const getPageReferrer = (value: string) => {
+  try {
+    const referrer = new URL(value);
+    if (!/^https?:$/.test(referrer.protocol) || referrer.username || referrer.password) return '';
+    if (referrer.origin !== window.location.origin) return referrer.origin + '/';
+    return privatePagePath.test(referrer.pathname) ? '' : referrer.origin + referrer.pathname;
+  } catch {
+    return '';
+  }
+};
+
+export const publishGooglePageView = (
+  pathname: string,
+  pageTitle: string,
+  { firstTrackedPage = false, previousPath = '' } = {},
+) => {
+  const safePath = pathname.split(/[?#]/, 1)[0];
+  if (!safePath.startsWith('/') || safePath.startsWith('//') || privatePagePath.test(safePath)) return false;
   if (typeof window === 'undefined' || !hasCookieConsent()) return false;
 
   const googleWindow = window as GoogleWindow;
   googleWindow.__brajmartLoadMarketing?.();
   googleWindow.dataLayer ||= [];
+  const location = new URL(window.location.origin + safePath);
+  if (firstTrackedPage) {
+    const campaign = new URLSearchParams(landingCampaign);
+    const currentCampaign = readCampaign(window.location.search);
+    currentCampaign.forEach((value, name) => campaign.set(name, value));
+    location.search = campaign.toString();
+  }
   const data = {
     page_path: safePath,
-    page_location: `${window.location.origin}${safePath}`,
+    page_location: location.href,
+    page_referrer: getPageReferrer(previousPath ? window.location.origin + previousPath : document.referrer),
     page_title: safeString(pageTitle, 160),
   };
   if (googleWindow.__brajmartLegacyGtmEnabled) {

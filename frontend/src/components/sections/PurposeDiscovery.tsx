@@ -1,6 +1,7 @@
 import { ArrowUpRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Category } from '@/types/product';
+import { purposeLandingPages } from '@/lib/purposeLandingPages.mjs';
 
 const purposeCards = [
   { title: 'Daily Puja', text: 'Dhoop, itra, chandan and sacred home-puja essentials.', purpose: 'daily-puja' },
@@ -32,7 +33,8 @@ const PurposeDiscovery = ({ categories }: { categories: Category[] }) => {
 
         <div className="grid overflow-hidden rounded-lg border border-border bg-card shadow-sm sm:grid-cols-2 lg:grid-cols-7">
           {purposeCards.map((card, index) => {
-            const to = `/products?purpose=${encodeURIComponent(card.purpose)}`;
+            const landingPath = `/collections/${card.purpose}`;
+            const to = purposeLandingPages.includes(landingPath) ? landingPath : `/products?purpose=${card.purpose}`;
 
             return (
               <Link

@@ -82,6 +82,44 @@ it('lets an explicit stored refusal override a stale accepted cookie', () => {
   }
 });
 
+it('tracks Meta PageView once per consented public path after navigation commits', () => {
+  const dom = new JSDOM(html, { url: 'https://www.brajmart.com/', runScripts: 'outside-only' });
+  try {
+    const { window: win } = dom;
+    win.document.cookie = `brajmart-cookie-consent=accepted:${trackingConfig.consentVersion}; path=/`;
+    win.eval(win.document.querySelector('script')!.textContent!);
+    win.__brajmartTrackMetaPageView();
+    win.__brajmartTrackMetaPageView();
+    win.history.replaceState({}, '', '/?sort=latest');
+    win.__brajmartTrackMetaPageView();
+    win.history.pushState({}, '', '/search?q=private');
+    win.__brajmartTrackMetaPageView();
+    win.history.pushState({}, '', '/collections/japa-meditation');
+    win.__brajmartTrackMetaPageView();
+    expect(win.fbq.disablePushState).toBe(true);
+    const events = (win.fbq.queue as IArguments[]).map((args) => Array.from(args));
+    expect(events.filter(([, , event]) => event === 'PageView')).toHaveLength(2);
+  } finally {
+    dom.window.close();
+  }
+});
+
+it.each(['/thank-you?orderId=42', '/payment-status/order_Pending', '/email/unsubscribe#token=example'])(
+  'keeps both SDKs off private landing URLs even with prior consent (%s)',
+  (route) => {
+    const dom = new JSDOM(html, { url: `https://www.brajmart.com${route}`, runScripts: 'outside-only' });
+    try {
+      const { window: win } = dom;
+      win.document.cookie = `brajmart-cookie-consent=accepted:${trackingConfig.consentVersion}; path=/`;
+      win.eval(win.document.querySelector('script')!.textContent!);
+      win.__brajmartLoadMarketing();
+      expect(marketingSources(win)).toEqual([]);
+    } finally {
+      dom.window.close();
+    }
+  },
+);
+
 it.each(['accepted', 'accepted:2026-10'])('does not load tags from an obsolete consent cookie (%s)', (cookie) => {
   const dom = new JSDOM(html, { url: 'https://www.brajmart.com/', runScripts: 'outside-only' });
   try {

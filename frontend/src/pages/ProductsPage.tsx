@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { useProductStore, categoryToSlug } from '@/store/productStore';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
@@ -15,6 +15,8 @@ import { fetchCollectionProducts, type PublicCollection } from '@/lib/api';
 import type { Product } from '@/types/product';
 import { compareProductsByQuality, hasReviewRating, isProductPurchasable } from '@/utils/productPresentation';
 import { useTrackGoogleItemList } from '@/lib/googleCommerce';
+import { purposeLandingPages } from '@/lib/purposeLandingPages.mjs';
+import NotFound from './NotFound';
 
 const tagLabels: Record<string, string> = {
   latest: 'Latest Products',
@@ -111,7 +113,7 @@ const setOrDelete = (params: URLSearchParams, key: string, value: string) => {
 
 const ProductsPage = () => {
   const [params, setParams] = useSearchParams();
-  const location = useLocation();
+  const { collectionPurpose } = useParams();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [managedCollection, setManagedCollection] = useState<PublicCollection | null>(null);
   const [managedProducts, setManagedProducts] = useState<Product[] | null>(null);
@@ -119,13 +121,13 @@ const ProductsPage = () => {
 
   const tag = params.get('tag') || '';
   const category = params.get('category') || '';
-  const purpose = params.get('purpose') || '';
+  const purpose = collectionPurpose || params.get('purpose') || '';
   const sort = params.get('sort') || 'featured';
   const availability = params.get('availability') || '';
   const minPrice = Number(params.get('min') || 0);
   const maxPrice = Number(params.get('max') || 0);
   const minRating = Number(params.get('rating') || 0);
-  const purposeCollection = purposeCollections[purpose];
+  const purposeCollection = Object.prototype.hasOwnProperty.call(purposeCollections, purpose) ? purposeCollections[purpose] : undefined;
   const { products, categories, lastFetchedAt, loading, error, loadFromApi } = useProductStore();
   const selectedCategory = categories.find((item) => normalize(item.name) === normalize(category));
 
@@ -138,7 +140,10 @@ const ProductsPage = () => {
     let cancelled = false;
     setManagedCollection(null);
     setManagedProducts(null);
-    if (!purpose) return;
+    if (!purpose) {
+      setCollectionLoading(false);
+      return;
+    }
 
     setCollectionLoading(true);
     fetchCollectionProducts(purpose)
@@ -214,9 +219,11 @@ const ProductsPage = () => {
     : 'Shop Puja Items, Spiritual Books & Prasadam Online | BrajMart';
   const stableCollectionCount = Number(Boolean(purposeCollection || managedCollection)) + Number(Boolean(tag)) + Number(Boolean(category));
   const hasCollectionCombination = stableCollectionCount > 1;
-  const canonicalBasePath = location.pathname === '/shop' ? '/products' : location.pathname;
+  const canonicalBasePath = '/products';
+  const landingPath = `/collections/${purpose}`;
+  const hasLandingPage = purposeLandingPages.includes(landingPath);
   const path = purposeCollection || managedCollection
-    ? `${canonicalBasePath}?purpose=${encodeURIComponent(purpose)}`
+    ? (hasLandingPage ? landingPath : `${canonicalBasePath}?purpose=${encodeURIComponent(purpose)}`)
     : category && selectedCategory
     ? `/category/${categoryToSlug(selectedCategory.name)}`
     : tag
@@ -307,6 +314,8 @@ const ProductsPage = () => {
       })),
     },
   };
+
+  if (collectionPurpose && !hasLandingPage) return <NotFound />;
 
   return (
     <div className="min-h-screen bg-background">

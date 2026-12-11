@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { getBuildData, slugify } from './build-data.mjs';
 import { pickHomeProducts as selectHomeProducts } from '../src/lib/homeProducts.mjs';
 import { renderCatalogPage } from './prerender-diagnostics.mjs';
+import { purposeLandingPages } from '../src/lib/purposeLandingPages.mjs';
 
 const dist = path.resolve(process.cwd(), 'dist');
 const serverEntry = path.resolve(process.cwd(), 'dist-ssr/entry-server.js');
@@ -31,6 +32,7 @@ const publicPages = [
   '/', '/categories', '/products', '/about', '/contact', '/blog', '/help-center',
   '/customer-service', '/shipping-delivery', '/return-policy', '/privacy-policy',
   '/payment-method', '/terms',
+  ...purposeLandingPages,
 ];
 const brajPages = ['vrindavan', 'mathura', 'govardhan', 'nandgaon', 'barsana', 'gokul'].map((slug) => `/braj-darshan/${slug}`);
 const categoryPages = buildData.categories.flatMap((category) => {
@@ -153,7 +155,7 @@ const dataForRoute = (route) => {
   let catalogComplete = false;
   if (route === '/') {
     products = homeRouteProducts();
-  } else if (route === '/products') {
+  } else if (route === '/products' || purposeLandingPages.includes(route)) {
     products = buildData.products;
     catalogComplete = true;
   } else if (parts[0] === 'category') {
@@ -187,6 +189,12 @@ const stripManagedHead = (html) => html
   .replace(/<meta(?=[^>]*(?:name="(?:description|robots|twitter:[^"]+)"|property="(?:og:[^"]+|product:[^"]+)"))[^>]*>/gi, '')
   .replace(/<link(?=[^>]*rel="canonical")[^>]*>/gi, '')
   .replace(/<script\s+type="application\/ld\+json">[\s\S]*?<\/script>/gi, '');
+
+// Direct visits to client-only routes need a clean mount, rather than trying
+// to hydrate the prerendered homepage as checkout, login, or a receipt.
+const spaDocument = stripManagedHead(template)
+  .replace('</head>', '<title>BrajMart</title>\n<meta name="robots" content="noindex, nofollow" />\n</head>');
+await fs.writeFile(path.join(dist, 'spa.html'), spaDocument);
 
 const serialize = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
 

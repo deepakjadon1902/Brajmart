@@ -42,9 +42,7 @@ const CategoryPage = () => {
     if (products.length > 0 || loading || lastFetchedAt > 0) return;
     loadFromApi({ force: true }).catch(() => undefined);
   }, [lastFetchedAt, loadFromApi, loading, products.length, slug, subSlug]);
-  const hasAttemptedCatalogLoad = lastFetchedAt > 0 || Boolean(error);
-  const categoryIsMissing = !loading && hasAttemptedCatalogLoad && !catMeta && products.length === 0;
-  const subcategoryIsMissing = Boolean(subSlug) && !subMeta && !loading && hasAttemptedCatalogLoad;
+  const indexable = products.length > 0 && (!subSlug || Boolean(subMeta));
   const visibleCategoryName = displayCategoryName(categoryName || 'Devotional Products');
   const productListRef = useTrackGoogleItemList(
     products,
@@ -94,7 +92,7 @@ const CategoryPage = () => {
         title={seo.metaTitle}
         description={seo.metaDescription}
         path={path}
-        robots={categoryIsMissing || subcategoryIsMissing ? 'noindex,follow' : 'index,follow'}
+        robots={indexable ? 'index,follow' : 'noindex,follow'}
         schema={[
           breadcrumbSchema(breadcrumbItems),
           ...(products.length ? [collectionSchema] : []),

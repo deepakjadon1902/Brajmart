@@ -9,6 +9,7 @@ import { connectDb, describeDbTarget, startDbReconnectScheduler } from './lib/db
 import { startShippingLabelsSyncScheduler } from './lib/shippingLabels';
 import { startCartReminderScheduler } from './lib/cartFollowups';
 import { startCashfreeExpiryReconciliation } from './lib/cashfreeSettlement';
+import { startGooglePurchaseDeliveryRetry } from './lib/googlePurchases';
 
 const PORT = process.env.PORT ? Number(process.env.PORT) : 5000;
 const ALLOW_DBLESS_START = String(process.env.ALLOW_DBLESS_START || '').toLowerCase() === 'true';
@@ -61,6 +62,7 @@ const start = async () => {
     startShippingLabelsSyncScheduler();
     startCartReminderScheduler();
     startCashfreeExpiryReconciliation();
+    startGooglePurchaseDeliveryRetry();
   });
   server.on('error', (err) => {
     console.error('Server failed to listen:', err);

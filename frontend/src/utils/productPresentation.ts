@@ -1,5 +1,8 @@
 import type { Product } from '@/types/product';
 
+export const getCatalogProductId = (product: Pick<Product, 'id' | 'name' | 'slug'>) =>
+  String(product.id || product.slug || product.name || '').split('::', 1)[0];
+
 export const getAvailableQuantity = (product: Product): number | null => {
   if (product.stockQuantity === null || product.stockQuantity === undefined) return null;
   return Math.max(0, Number(product.stockQuantity || 0) - Number(product.reservedQuantity || 0));

@@ -2,9 +2,9 @@ import type { Response } from 'express';
 import crypto from 'node:crypto';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type { AuthRequest } from '../middleware/auth';
-import { isDbConnected, withDbTransaction } from './db';
+import { dbQuery, isDbConnected, withDbTransaction } from './db';
 import { getEtaConfig, getEstimatedDeliveryDate } from './eta';
-import { capturePurchaseOrderContext } from './purchaseTracking';
+import { capturePurchaseOrderContext, sendVerifiedPurchaseForOrder } from './purchaseTracking';
 import { applyCouponToTotals, computeTotals, getCheckoutSettings, hasPrasadamItems, priceAndValidateOrderItems } from './orderPricing';
 import { upsertUserDefaultAddress } from './userAddress';
 import { resolveCodHandleFee } from './cod';
@@ -176,10 +176,20 @@ export const createOnlineCheckout = (gateway: CheckoutGateway) => async (req: Au
     if (!saved) return res.status(409).json({ message: 'Checkout session changed. Please refresh your cart and try again.' });
 
     if (saved.created) {
-      capturePurchaseOrderContext(saved.orderId, {
-        ...(req.body?.metaContext && typeof req.body.metaContext === 'object' ? req.body.metaContext : {}),
-        externalId: numericUserId ? 'user:' + numericUserId : customerEmail,
-      }, req).catch(() => {});
+      const context = req.body?.metaContext;
+      if (context && typeof context === 'object') {
+        void capturePurchaseOrderContext(saved.orderId, context, req).then(async () => {
+          // A fast gateway callback can finish before optional context storage.
+          // The normal sender verifies payment and claims the same event IDs.
+          const [paid] = await dbQuery<{ payment_id: string | null }>(
+            "SELECT payment_id FROM payment_status WHERE token = ? AND method = ? AND status = 'paid' LIMIT 1",
+            [saved.token, gateway.method],
+          );
+          if (paid) await sendVerifiedPurchaseForOrder(saved.orderId, paid.payment_id || undefined, saved.token);
+        }).catch(() => {
+          console.error('Purchase analytics context could not be reconciled.');
+        });
+      }
       if (numericUserId) upsertUserDefaultAddress(numericUserId, contact.shippingAddress).catch(() => {});
     }
     const checkout = await openCheckout({ ...saved, ...checkoutContact });

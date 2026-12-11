@@ -55,12 +55,6 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://www.brajmart.com/category/prasadam/banke-bihari-prasadam</loc>
-    <lastmod>2026-06-29T06:33:57.000Z</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://www.brajmart.com/category/prasadam/radha-raman-prasadam</loc>
     <lastmod>2026-06-29T06:34:21.000Z</lastmod>
     <changefreq>weekly</changefreq>
@@ -133,12 +127,6 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://www.brajmart.com/category/clothing/mataji-wear</loc>
-    <lastmod>2026-06-29T06:51:59.000Z</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://www.brajmart.com/category/clothing/kids-wear</loc>
     <lastmod>2026-06-29T06:54:40.000Z</lastmod>
     <changefreq>weekly</changefreq>
@@ -153,12 +141,6 @@
   <url>
     <loc>https://www.brajmart.com/category/groceries/satvik-staples</loc>
     <lastmod>2026-06-29T06:58:37.000Z</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://www.brajmart.com/category/groceries/ekadashi-fasting</loc>
-    <lastmod>2026-06-29T07:01:36.000Z</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>

@@ -44,6 +44,14 @@ describe('metaPixel', () => {
     expect(toPositiveMetaValue('abc')).toBeUndefined();
   });
 
+  it('uses the catalog ID for a cart variant in both Meta product fields', () => {
+    expect(productToMetaPixelParams({ ...product(99), id: 'tilak-1::size=medium' }, 2)).toMatchObject({
+      content_ids: ['tilak-1'],
+      contents: [{ id: 'tilak-1', item_price: 99, quantity: 2 }],
+      value: 198,
+    });
+  });
+
   it('does not send invalid value fields to Meta Pixel', () => {
     trackMetaPixelEvent('AddToCart', { value: 0, currency: 'INR' });
 
