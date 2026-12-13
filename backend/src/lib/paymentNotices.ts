@@ -1,6 +1,6 @@
 import { parseJson } from './dbHelpers';
 import { getEtaConfig, getEtaText } from './eta';
-import { sendAdminPaymentNotice, sendOrderConfirmation, sendPaymentFailed, sendPaymentReceipt } from './email';
+import { sendAdminPaymentNotice, sendCheckoutExpired, sendOrderConfirmation, sendPaymentFailed, sendPaymentReceipt } from './email';
 
 const getOrderDetails = (orderRow: any) => ({
   items: parseJson(orderRow.items, []),
@@ -21,7 +21,15 @@ const getOrderDetails = (orderRow: any) => ({
   billingAddress: parseJson(orderRow.billing_address, {}),
 });
 
-export const sendPaymentOutcomeNotices = async (orderRow: any, status: 'paid' | 'failed', transactionId: string, method: string, amount: number) => {
+export const sendPaymentOutcomeNotices = async (orderRow: any, status: 'paid' | 'failed' | 'expired', transactionId: string, method: string, amount: number) => {
+  if (status === 'expired') {
+    const orderId = String(orderRow.id);
+    if (orderRow.customer_email) {
+      sendCheckoutExpired(orderRow.customer_email, { orderId, amount }).catch(() => {});
+    }
+    sendAdminPaymentNotice({ status, orderId, amount, method, customerEmail: orderRow.customer_email }).catch(() => {});
+    return;
+  }
   const details = getOrderDetails(orderRow);
   const { min, max } = await getEtaConfig();
   const etaText = getEtaText(min, max);

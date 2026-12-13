@@ -55,6 +55,7 @@ const PaymentStatusPage = () => {
   const [estimatedDelivery, setEstimatedDelivery] = useState<string | null>(null);
   const clearCart = useCartStore((state) => state.clearCart);
   const canResumeCashfree = status === 'pending' && canResume && method?.toLowerCase() === 'cashfree';
+  const closedCashfree = status === 'failed' && method?.toLowerCase() === 'cashfree';
 
   useEffect(() => {
     let active = true;
@@ -220,9 +221,13 @@ const PaymentStatusPage = () => {
             ) : (
               <>
                 <XCircle size={56} className="mx-auto text-red-500 mb-4" />
-                <h1 className="mb-2 font-cinzel text-[1.65rem] font-bold leading-tight sm:text-2xl">Payment Failed</h1>
+                <h1 className="mb-2 font-cinzel text-[1.65rem] font-bold leading-tight sm:text-2xl">
+                  {closedCashfree ? 'Checkout closed' : 'Payment Failed'}
+                </h1>
                 <p className="text-muted-foreground text-sm">
-                  The payment was not completed. If money was debited, contact support before trying again.
+                  {closedCashfree
+                    ? 'This Cashfree order closed without a confirmed payment. If money was debited, contact support before trying again. Otherwise, return to checkout to place a new order.'
+                    : 'The payment was not completed. If money was debited, contact support before trying again.'}
                 </p>
               </>
             )}

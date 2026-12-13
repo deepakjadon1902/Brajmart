@@ -8,7 +8,12 @@ import { markCouponUsed } from './orderPricing';
 import { sendPaymentOutcomeNotices } from './paymentNotices';
 import { sendVerifiedPurchaseForOrder } from './purchaseTracking';
 
-const settleCashfree = async (token: string, status: 'paid' | 'failed', paymentId?: string) => {
+type CashfreeOutcome = { status: 'paid'; paymentId: string } | { status: 'failed'; expiredWithoutAttempt?: boolean };
+
+const settleCashfree = async (token: string, outcome: CashfreeOutcome) => {
+  const { status } = outcome;
+  const paymentId = outcome.status === 'paid' ? outcome.paymentId : undefined;
+  const expiredWithoutAttempt = outcome.status === 'failed' && outcome.expiredWithoutAttempt;
   const changed = await withDbTransaction(async (connection) => {
     const [attempts] = await connection.query<RowDataPacket[]>(
       'SELECT * FROM payment_status WHERE token = ? FOR UPDATE', [token]
@@ -28,7 +33,8 @@ const settleCashfree = async (token: string, status: 'paid' | 'failed', paymentI
     history.push({
       status: orderStatus,
       date: new Date().toISOString(),
-      note: status === 'paid' ? 'Payment verified through Cashfree' : 'Cashfree checkout expired without payment',
+      note: status === 'paid' ? 'Payment verified through Cashfree'
+        : expiredWithoutAttempt ? 'Cashfree checkout expired with no payment attempts' : 'Cashfree checkout closed without payment',
     });
     if (status === 'paid') {
       await convertReservationToSale(connection, Number(order.id), items);
@@ -52,7 +58,8 @@ const settleCashfree = async (token: string, status: 'paid' | 'failed', paymentI
     void cancelCartRemindersForOrder(changed.order.customer_email).catch(() => {});
     void sendVerifiedPurchaseForOrder(changed.order.id, paymentId || token, token);
   }
-  void sendPaymentOutcomeNotices(changed.order, status, paymentId || token, 'Cashfree', changed.amount).catch((error) => {
+  // An unpaid order token is a checkout reference, never a payment ID.
+  void sendPaymentOutcomeNotices(changed.order, expiredWithoutAttempt ? 'expired' : status, paymentId || '', 'Cashfree', changed.amount).catch((error) => {
     console.error('Cashfree payment notice could not be prepared:', error instanceof Error ? error.message : error);
   });
 };
@@ -76,7 +83,7 @@ export const reconcileCashfreeToken = async (token: string) => {
     throw error;
   });
   if (result.status === 'pending') return { row: current, session: result.session };
-  await settleCashfree(token, result.status, result.status === 'paid' ? result.paymentId : undefined);
+  await settleCashfree(token, result);
   const [refreshed] = await dbQuery('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
   return { row: refreshed };
 };

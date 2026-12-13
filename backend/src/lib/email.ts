@@ -624,19 +624,31 @@ export const sendPaymentFailed = async (to: string, payload: { orderId: string; 
   await sendEmail(to, 'BrajMart Payment Failed', html);
 };
 
-export const sendAdminPaymentNotice = async (payload: { status: 'paid' | 'failed'; orderId: string; amount: number; paymentId?: string; method: string; customerEmail?: string }) => {
+export const sendCheckoutExpired = async (to: string, payload: { orderId: string; amount: number }) => {
+  const html = await brandWrapper(
+    'Checkout expired',
+    `<p>The payment window for order <strong>#${escapeHtml(payload.orderId)}</strong> (${formatMoney(payload.amount)}) expired. Cashfree recorded no payment attempt, so this order was cancelled.</p>
+     <p>If your account was debited, please contact support before trying again. Otherwise, you can <a href="${escapeHtml(getPublicStoreUrl())}/checkout">return to checkout</a> to place a new order.</p>`
+  );
+  await sendEmail(to, `BrajMart checkout expired for order #${payload.orderId}`, html);
+};
+
+export const sendAdminPaymentNotice = async (payload: { status: 'paid' | 'failed' | 'expired'; orderId: string; amount: number; paymentId?: string; method: string; customerEmail?: string }) => {
   const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER;
   if (!adminEmail) return;
+  const expired = payload.status === 'expired';
   const html = await brandWrapper(
-    payload.status === 'paid' ? 'Payment Received' : 'Payment Failed',
+    expired ? 'Checkout expired' : payload.status === 'paid' ? 'Payment Received' : 'Payment Failed',
     `<p><strong>Status:</strong> ${payload.status.toUpperCase()}</p>
+     ${expired ? '<p>Cashfree recorded no payment attempt before the checkout expired.</p>' : ''}
      <p><strong>Order ID:</strong> ${escapeHtml(payload.orderId)}</p>
      <p><strong>Amount:</strong> &#8377;${payload.amount}</p>
      <p><strong>Method:</strong> ${escapeHtml(payload.method)}</p>
      ${payload.paymentId ? `<p><strong>Payment ID:</strong> ${escapeHtml(payload.paymentId)}</p>` : ''}
      ${payload.customerEmail ? `<p><strong>Customer:</strong> ${escapeHtml(payload.customerEmail)}</p>` : ''}`
   );
-  await sendEmail(adminEmail, `Payment ${payload.status === 'paid' ? 'Success' : 'Failed'} - ${payload.orderId}`, html);
+  const subject = expired ? 'Checkout expired' : payload.status === 'paid' ? 'Payment Success' : 'Payment Failed';
+  await sendEmail(adminEmail, `${subject} - ${payload.orderId}`, html);
 };
 
 export const sendShippingUpdate = async (to: string, payload: { orderId: string; status: string; trackingId?: string; eta?: string; details?: ({ items?: OrderItem[]; paymentMethod?: string; transactionId?: string; shippingAddress?: OrderAddress; billingAddress?: OrderAddress } & OrderPriceBreakdown) }) => {

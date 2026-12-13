@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.sendPasswordResetOtp = exports.sendVerifyOtp = exports.sendVerifyEmail = exports.sendShippingUpdate = exports.sendAdminPaymentNotice = exports.sendPaymentFailed = exports.sendPaymentReceipt = exports.buildPaymentReceiptHtml = exports.sendOrderConfirmation = exports.sendCouponOfferEmail = exports.sendPendingPaymentReminderEmail = exports.sendSavedProductsReminderEmail = exports.sendCartReminderEmail = exports.sendEmail = exports.EmailProviderResponseError = void 0;
+exports.sendPasswordResetOtp = exports.sendVerifyOtp = exports.sendVerifyEmail = exports.sendShippingUpdate = exports.sendAdminPaymentNotice = exports.sendCheckoutExpired = exports.sendPaymentFailed = exports.sendPaymentReceipt = exports.buildPaymentReceiptHtml = exports.sendOrderConfirmation = exports.sendCouponOfferEmail = exports.sendPendingPaymentReminderEmail = exports.sendSavedProductsReminderEmail = exports.sendCartReminderEmail = exports.sendEmail = exports.EmailProviderResponseError = void 0;
 const nodemailer_1 = __importDefault(require("nodemailer"));
 const db_1 = require("./db");
 const orderInvoice_1 = require("./orderInvoice");
@@ -529,17 +529,26 @@ const sendPaymentFailed = async (to, payload) => {
     await (0, exports.sendEmail)(to, 'BrajMart Payment Failed', html);
 };
 exports.sendPaymentFailed = sendPaymentFailed;
+const sendCheckoutExpired = async (to, payload) => {
+    const html = await brandWrapper('Checkout expired', `<p>The payment window for order <strong>#${escapeHtml(payload.orderId)}</strong> (${formatMoney(payload.amount)}) expired. Cashfree recorded no payment attempt, so this order was cancelled.</p>
+     <p>If your account was debited, please contact support before trying again. Otherwise, you can <a href="${escapeHtml(getPublicStoreUrl())}/checkout">return to checkout</a> to place a new order.</p>`);
+    await (0, exports.sendEmail)(to, `BrajMart checkout expired for order #${payload.orderId}`, html);
+};
+exports.sendCheckoutExpired = sendCheckoutExpired;
 const sendAdminPaymentNotice = async (payload) => {
     const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_FROM || process.env.SMTP_USER;
     if (!adminEmail)
         return;
-    const html = await brandWrapper(payload.status === 'paid' ? 'Payment Received' : 'Payment Failed', `<p><strong>Status:</strong> ${payload.status.toUpperCase()}</p>
+    const expired = payload.status === 'expired';
+    const html = await brandWrapper(expired ? 'Checkout expired' : payload.status === 'paid' ? 'Payment Received' : 'Payment Failed', `<p><strong>Status:</strong> ${payload.status.toUpperCase()}</p>
+     ${expired ? '<p>Cashfree recorded no payment attempt before the checkout expired.</p>' : ''}
      <p><strong>Order ID:</strong> ${escapeHtml(payload.orderId)}</p>
      <p><strong>Amount:</strong> &#8377;${payload.amount}</p>
      <p><strong>Method:</strong> ${escapeHtml(payload.method)}</p>
      ${payload.paymentId ? `<p><strong>Payment ID:</strong> ${escapeHtml(payload.paymentId)}</p>` : ''}
      ${payload.customerEmail ? `<p><strong>Customer:</strong> ${escapeHtml(payload.customerEmail)}</p>` : ''}`);
-    await (0, exports.sendEmail)(adminEmail, `Payment ${payload.status === 'paid' ? 'Success' : 'Failed'} - ${payload.orderId}`, html);
+    const subject = expired ? 'Checkout expired' : payload.status === 'paid' ? 'Payment Success' : 'Payment Failed';
+    await (0, exports.sendEmail)(adminEmail, `${subject} - ${payload.orderId}`, html);
 };
 exports.sendAdminPaymentNotice = sendAdminPaymentNotice;
 const sendShippingUpdate = async (to, payload) => {

@@ -461,6 +461,25 @@ test('a silent Cashfree SDK leaves a way to recover without restarting the order
   expect(creations()).toBe(1);
 });
 
+test('refreshing a stalled Cashfree checkout restores the reserved order without creating another', async ({ page }) => {
+  const creations = await startInterruptedCheckout(page, 'silent');
+  await expect(page.getByRole('link', { name: 'Check payment status' })).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL('/payment-status/cf_browser_fixture');
+  await expect(page.getByRole('button', { name: 'Continue with Cashfree' })).toBeEnabled();
+  expect(creations()).toBe(1);
+});
+
+test('a closed Cashfree order cannot be resumed and is not presented as a bank decline', async ({ page }) => {
+  await page.route('**/api/payments/status/cf_browser_fixture', route => route.fulfill({ json: {
+    status: 'failed', method: 'Cashfree', canResume: true, orderId: 42, amount: 268,
+  } }));
+  await page.goto('/payment-status/cf_browser_fixture');
+  await expect(page.getByRole('heading', { name: 'Checkout closed' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue with Cashfree' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Back to Checkout' })).toHaveAttribute('href', '/checkout');
+});
+
 test('restoring the checkout from browser history rechecks the original Cashfree order', async ({ page }) => {
   const creations = await startInterruptedCheckout(page, 'silent');
   await expect(page.getByRole('link', { name: 'Check payment status' })).toBeVisible();

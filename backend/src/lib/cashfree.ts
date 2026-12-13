@@ -144,6 +144,9 @@ export const checkCashfreePayment = async (token: string, amount: number, { live
 
   const hasNoUnsettledAttempts = payments.every((payment) =>
     ['NOT_ATTEMPTED', 'FAILED', 'USER_DROPPED', 'CANCELLED', 'VOID'].includes(payment.payment_status));
+  if (order.order_status === 'EXPIRED' && payments.length === 0) {
+    return { status: 'failed' as const, expiredWithoutAttempt: true as const };
+  }
   if (['EXPIRED', 'TERMINATED'].includes(order.order_status) && hasNoUnsettledAttempts) return { status: 'failed' as const };
   return {
     status: 'pending' as const,

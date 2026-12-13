@@ -79,12 +79,72 @@ test('Cashfree confirms only a captured payment matching the order, currency, an
 
 test('Cashfree keeps an unsettled attempt pending but expires an inactive unpaid order', async () => {
   const expired = { ...order, order_status: 'EXPIRED' };
+  mockGatewayPayment(expired, []);
+  assert.deepEqual(await gateway.checkCashfreePayment(token, 199.99), { status: 'failed', expiredWithoutAttempt: true });
+  mockGatewayPayment({ ...order, order_status: 'TERMINATED' }, []);
+  assert.deepEqual(await gateway.checkCashfreePayment(token, 199.99), { status: 'failed' });
   mockGatewayPayment(expired, [{ ...payment, payment_status: 'PENDING' }]);
   assert.equal((await gateway.checkCashfreePayment(token, 199.99)).status, 'pending');
   mockGatewayPayment(expired, [{ ...payment, payment_status: 'FAILED' }]);
   assert.deepEqual(await gateway.checkCashfreePayment(token, 199.99), { status: 'failed' });
   mockGatewayPayment({ ...order, order_status: 'ACTIVE' }, [{ ...payment, payment_status: 'USER_DROPPED' }]);
   assert.equal((await gateway.checkCashfreePayment(token, 199.99)).session.paymentSessionId, 'session_fixture');
+});
+
+test('an unattempted Cashfree expiry releases stock once and sends an expiry notice without a payment ID', async (t) => {
+  const inventory = require('../src/lib/inventory');
+  const notices = require('../src/lib/paymentNotices');
+  const settlement = require('../src/lib/cashfreeSettlement');
+  const attempt = { token, method: 'Cashfree', order_id: 42, amount: 199.99, status: 'pending' };
+  const savedOrder = { id: 42, status: 'pending_payment', payment_method: 'Cashfree', total: 199.99, items: '[]', status_history: '[]' };
+  const sent = [];
+  let releases = 0;
+  t.mock.method(notices, 'sendPaymentOutcomeNotices', async (...args) => { sent.push(args); });
+  t.mock.method(inventory, 'releaseInventoryForOrder', async () => { releases++; });
+  t.mock.method(db, 'dbQuery', async () => [{ ...attempt }]);
+  t.mock.method(db, 'withDbTransaction', async execute => execute({
+    query: async sql => [sql.includes('FROM orders') ? [savedOrder] : [attempt]],
+    execute: async (sql, values) => {
+      if (sql.startsWith('UPDATE payment_status')) [attempt.status, attempt.payment_id] = values;
+      if (sql.startsWith('UPDATE orders')) [savedOrder.status, savedOrder.status_history] = values;
+    },
+  }));
+  mockGatewayPayment({ ...order, order_status: 'EXPIRED' }, []);
+  await settlement.reconcileCashfreeToken(token);
+  await settlement.reconcileCashfreeToken(token);
+  assert.equal(attempt.status, 'failed');
+  assert.equal(attempt.payment_id, null);
+  assert.equal(savedOrder.status, 'cancelled');
+  assert.match(savedOrder.status_history, /no payment attempts/);
+  assert.equal(releases, 1);
+  assert.deepEqual(sent, [[savedOrder, 'expired', '', 'Cashfree', 199.99]]);
+});
+
+test('checkout expiry emails distinguish no attempt from a decline and omit the private token and delivery ETA', async (t) => {
+  const notices = require('../src/lib/paymentNotices');
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ['ADMIN_EMAIL', 'RESEND_API_KEY', 'FRONTEND_URL']) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  Object.assign(process.env, { ADMIN_EMAIL: 'admin@example.invalid', RESEND_API_KEY: 'fixture', FRONTEND_URL: 'https://shop.example.invalid' });
+  const messages = [];
+  global.fetch = async (_url, options) => {
+    messages.push(JSON.parse(options.body));
+    return Response.json({});
+  };
+  t.mock.method(db, 'isDbConnected', () => false);
+  await notices.sendPaymentOutcomeNotices({ id: 42, customer_email: 'guest@example.invalid' }, 'expired', token, 'Cashfree', 199.99);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(messages.length, 2);
+  for (const message of messages) {
+    assert.match(message.subject, /checkout expired/i);
+    assert.match(message.html, /no payment attempt/i);
+    assert.doesNotMatch(message.html, /Payment Failed|Payment ID|Estimated delivery|cf_b4bc5b0d/);
+  }
+  assert.match(messages.find(m => m.to === 'guest@example.invalid').html, /https:\/\/shop.example.invalid\/checkout/);
 });
 
 test('a signed Cashfree success settles, queues shared purchase tracking and sends notices once across duplicate callbacks', async (t) => {

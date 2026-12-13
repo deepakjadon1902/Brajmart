@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, MapPin, CreditCard, CheckCircle2, ShieldCheck, Check, Minus, Plus, Trash2, Truck, Tag, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getCartLineKey, useCartStore } from '@/store/cartStore';
@@ -149,6 +149,13 @@ const CheckoutPage = () => {
   const { user, isAuthenticated } = useAuthStore();
   const { settings, updateSettings } = useSettingsStore();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Only restore on a new page mount (refresh or Back). Updating this history
+  // entry during launch must not interrupt a Cashfree dialog on the same page.
+  const [restoredPayment] = useState(() => {
+    const token = location.state?.cashfreeStatusToken;
+    return typeof token === 'string' && /^cf_[\w-]{1,64}$/.test(token) ? token : '';
+  });
   const [initialCheckoutDraft] = useState(() => readCheckoutDraft(user?.id));
   const defaultAddress = getDefaultAddress(user);
 
@@ -612,9 +619,10 @@ const CheckoutPage = () => {
 
   const shouldRedirectToCart = items.length === 0 && step < 2;
   useEffect(() => {
-    if (shouldRedirectToCart && !confirmedCodOrder.current) navigate('/cart');
-  }, [shouldRedirectToCart, navigate]);
-  if (shouldRedirectToCart) return null;
+    if (restoredPayment) navigate('/payment-status/' + restoredPayment, { replace: true });
+    else if (shouldRedirectToCart && !confirmedCodOrder.current) navigate('/cart');
+  }, [shouldRedirectToCart, restoredPayment, navigate]);
+  if (shouldRedirectToCart || restoredPayment) return null;
 
   const validateAddress = (addr: Address, section: 'Shipping' | 'Billing'): AddressValidationResult => {
     const fullName = cleanText(addr.fullName);
@@ -830,6 +838,11 @@ const CheckoutPage = () => {
       const result = await createCashfreeOrder(payload);
       const statusPath = '/payment-status/' + encodeURIComponent(result.statusToken);
       if (!('showStatus' in result)) {
+        // Keep the original reference in this tab's checkout history entry.
+        // A reload must recheck the reservation before starting another cart.
+        navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, {
+          replace: true, state: { ...location.state, cashfreeStatusToken: result.statusToken },
+        });
         setCashfreeStatusPath(statusPath);
         try {
           await launchCashfree(result);
