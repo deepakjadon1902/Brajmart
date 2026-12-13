@@ -161,6 +161,7 @@ const CheckoutPage = () => {
   const paymentMethod = selectedPaymentMethod === 'cod' ? 'cod' : cashfreeEnabled ? 'cashfree' : null;
   const [billingSameAsShipping, setBillingSameAsShipping] = useState(initialCheckoutDraft?.billingSameAsShipping ?? true);
   const [processing, setProcessing] = useState(false);
+  const [cashfreeStatusPath, setCashfreeStatusPath] = useState('');
   const [customerEmail, setCustomerEmail] = useState(initialCheckoutDraft?.customerEmail || user?.email || '');
   const [serviceability, setServiceability] = useState<ServiceabilityState | null>(null);
   const [checkingPincode, setCheckingPincode] = useState(false);
@@ -827,11 +828,18 @@ const CheckoutPage = () => {
 
       await loadCashfree();
       const result = await createCashfreeOrder(payload);
-      if ('showStatus' in result) {
-        navigate('/payment-status/' + encodeURIComponent(result.statusToken));
-        return;
+      const statusPath = '/payment-status/' + encodeURIComponent(result.statusToken);
+      if (!('showStatus' in result)) {
+        setCashfreeStatusPath(statusPath);
+        try {
+          await launchCashfree(result);
+        } catch {
+          toast.info('Cashfree closed or could not open. Checking your payment status.');
+        }
       }
-      await launchCashfree(result);
+      // A mobile checkout can finish in place. Always verify the original
+      // order and use its resume endpoint instead of submitting a new cart.
+      if (/^\/checkout\/?$/i.test(window.location.pathname)) navigate(statusPath, { replace: true });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : '';
       toast.error(message || 'Unable to open Cashfree checkout.');
@@ -1479,6 +1487,12 @@ const CheckoutPage = () => {
                               ? `Place COD Order - ${formatPrice(grandTotal)}`
                               : `Pay Now - ${formatPrice(grandTotal)}`}
                 </button>
+                {cashfreeStatusPath && (
+                  <p className="mt-3 text-center text-sm">
+                    Cashfree didn’t open?{' '}
+                    <a className="font-semibold underline" href={cashfreeStatusPath}>Check payment status</a>
+                  </p>
+                )}
               </div>
             </div>
           )}

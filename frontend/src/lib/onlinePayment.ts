@@ -1,8 +1,14 @@
 import type { CashfreeCheckoutSession } from './api';
 
+type CashfreeResult = {
+  error?: { message?: string };
+  redirect?: boolean;
+  paymentDetails?: { paymentMessage?: string };
+};
+
 type CashfreeFactory = (options: { mode: CashfreeCheckoutSession['mode'] }) => {
   checkout: (options: { paymentSessionId: string; redirectTarget: '_self' }) =>
-    Promise<{ error?: { message?: string } } | undefined> | undefined;
+    Promise<CashfreeResult | undefined> | undefined;
 };
 
 declare global {
@@ -43,9 +49,30 @@ export const loadCashfree = () => {
 
 export const launchCashfree = async (session: CashfreeCheckoutSession) => {
   const Cashfree = await loadCashfree();
-  const result = await Cashfree({ mode: session.mode }).checkout({
-    paymentSessionId: session.paymentSessionId,
-    redirectTarget: '_self',
+  // A redirect can return via the browser's back/forward cache without
+  // completing the original SDK promise. Recheck that order on restoration.
+  const listener = new AbortController();
+  const restored = new Promise<undefined>((resolve) => {
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) resolve(undefined);
+    }, { signal: listener.signal });
   });
-  if (result?.error) throw new Error(result.error.message || 'Unable to open Cashfree checkout.');
+  let redirectTimer: number | undefined;
+  try {
+    const result = await Promise.race([restored, Cashfree({ mode: session.mode }).checkout({
+      paymentSessionId: session.paymentSessionId,
+      redirectTarget: '_self',
+    })]);
+    if (result?.error) throw new Error(result.error.message || 'Unable to open Cashfree checkout.');
+    // Give a submitted navigation time to commit. Never time out an open
+    // payment dialog or interpret an SDK callback as proof of payment.
+    if (result?.redirect && !result.paymentDetails) {
+      await Promise.race([restored, new Promise<void>((resolve) => {
+        redirectTimer = window.setTimeout(resolve, 8_000);
+      })]);
+    }
+  } finally {
+    window.clearTimeout(redirectTimer);
+    listener.abort();
+  }
 };

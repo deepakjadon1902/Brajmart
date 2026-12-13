@@ -93,9 +93,11 @@ const PaymentStatusPage = () => {
   }, [token]);
 
   useEffect(() => {
-    if (!token || status !== 'pending') return;
+    if (!token || status !== 'pending' || retrying) return;
     let active = true;
-    const interval = setInterval(async () => {
+    let timer: number;
+    const delay = canResume ? 5000 : 2000;
+    const check = async () => {
       try {
         const data = await fetchPaymentStatus(token) as PaymentStatusResponse;
         if (!active) return;
@@ -109,10 +111,13 @@ const PaymentStatusPage = () => {
         if (Array.isArray(data.items)) setOrderItems(data.items);
       } catch {
         // ignore polling errors
+      } finally {
+        if (active) timer = window.setTimeout(check, delay);
       }
-    }, 2000);
-    return () => { active = false; clearInterval(interval); };
-  }, [token, status]);
+    };
+    timer = window.setTimeout(check, delay);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [token, status, retrying, canResume]);
 
   useEffect(() => {
     let active = true;
@@ -152,6 +157,10 @@ const PaymentStatusPage = () => {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : '';
       toast.error(message || 'Unable to continue payment. Please try again.');
+    } finally {
+      // Recheck eligibility after a close, blocked redirect or in-place
+      // completion. A pending bank attempt must not expose a second payment.
+      setCanResume(false);
       setRetrying(false);
     }
   };
@@ -194,9 +203,19 @@ const PaymentStatusPage = () => {
                 <h1 className="mb-2 font-cinzel text-[1.65rem] font-bold leading-tight sm:text-2xl">Payment Pending</h1>
                 <p className="text-muted-foreground text-sm">
                   {canResumeCashfree
-                    ? 'You can continue the same Cashfree checkout.'
+                    ? 'You can continue this order with Cashfree. If money was debited, contact support before trying again.'
                     : 'We are verifying your payment. This may take a few minutes.'}
                 </p>
+                {canResumeCashfree && (
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    If UPI won’t open inside an app, use the app’s menu to open this page in Chrome or Safari.
+                  </p>
+                )}
+                {retrying && (
+                  <a className="mt-3 inline-block text-sm font-semibold underline" href={window.location.pathname}>
+                    Check payment status
+                  </a>
+                )}
               </>
             ) : (
               <>

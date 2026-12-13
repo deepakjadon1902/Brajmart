@@ -394,6 +394,81 @@ test('Cashfree is the only online gateway and waits for confirmed payment status
   await expect(page.getByText('Payment verified and order confirmed', { exact: true })).toBeVisible();
 });
 
+const startInterruptedCheckout = async (page: import('@playwright/test').Page, outcome: 'completed' | 'error' | 'blocked' | 'silent') => {
+  await mockCheckoutApis(page);
+  await page.addInitScript((outcome) => {
+    Object.assign(window, { Cashfree: () => ({
+      checkout: async () => {
+        if (outcome === 'completed') return { paymentDetails: { paymentMessage: 'SUCCESS' } };
+        if (outcome === 'error') return { error: { message: 'Payment window closed' } };
+        if (outcome === 'blocked') return { redirect: true };
+        return new Promise(() => {});
+      },
+    }) });
+  }, outcome);
+  let creations = 0;
+  await page.route('**/api/cashfree/create-order', route => {
+    creations++;
+    return route.fulfill({ json: cashfreeOrder });
+  });
+  await page.route('**/api/payments/status/cf_browser_fixture', route => route.fulfill({ json: {
+    status: 'pending', method: 'Cashfree', canResume: outcome !== 'completed', amount: 268, orderId: 42,
+  } }));
+  await seedCart(page);
+  await fillShippingAddress(page);
+  await page.getByRole('button', { name: /continue to payment/i }).click();
+  await page.getByRole('button', { name: /^Pay Now/ }).click();
+  return () => creations;
+};
+
+test('Cashfree completion without navigation waits for server verification before confirming', async ({ page }) => {
+  await startInterruptedCheckout(page, 'completed');
+  await expect(page).toHaveURL('/payment-status/cf_browser_fixture');
+  await expect(page.getByRole('heading', { name: 'Payment Pending' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue with Cashfree' })).toHaveCount(0);
+  await expect(page.getByText('Payment verified and order confirmed')).toHaveCount(0);
+});
+
+test('Cashfree SDK error recovers the existing order and can resume after a second interruption', async ({ page }) => {
+  const creations = await startInterruptedCheckout(page, 'error');
+  await expect(page).toHaveURL('/payment-status/cf_browser_fixture');
+  const resume = page.getByRole('button', { name: 'Continue with Cashfree' });
+  let resumes = 0;
+  await page.route('**/api/cashfree/resume', route => {
+    expect(route.request().postDataJSON()).toEqual({ token: cashfreeOrder.statusToken });
+    resumes++;
+    return route.fulfill({ json: cashfreeOrder });
+  });
+  await resume.click();
+  await expect.poll(() => resumes).toBe(1);
+  await expect(resume).toBeEnabled();
+  expect(creations()).toBe(1);
+});
+
+test('Cashfree redirect that does not navigate leads to the same payment status', async ({ page }) => {
+  const creations = await startInterruptedCheckout(page, 'blocked');
+  await expect(page).toHaveURL('/payment-status/cf_browser_fixture', { timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'Continue with Cashfree' })).toBeEnabled();
+  expect(creations()).toBe(1);
+});
+
+test('a silent Cashfree SDK leaves a way to recover without restarting the order', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const creations = await startInterruptedCheckout(page, 'silent');
+  await page.getByRole('link', { name: 'Check payment status' }).click();
+  await expect(page).toHaveURL('/payment-status/cf_browser_fixture');
+  await expect(page.getByRole('button', { name: 'Continue with Cashfree' })).toBeEnabled();
+  expect(creations()).toBe(1);
+});
+
+test('restoring the checkout from browser history rechecks the original Cashfree order', async ({ page }) => {
+  const creations = await startInterruptedCheckout(page, 'silent');
+  await expect(page.getByRole('link', { name: 'Check payment status' })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page).toHaveURL('/payment-status/cf_browser_fixture');
+  expect(creations()).toBe(1);
+});
+
 test('a consented COD checkout preserves GA4 attribution for later payment collection', async ({ page }) => {
   await page.addInitScript((version) => {
     localStorage.setItem('brajmart-cookie-consent', JSON.stringify({ accepted: true, version }));
