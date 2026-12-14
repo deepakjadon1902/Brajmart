@@ -15,6 +15,7 @@ const razorpayEnvironment_1 = require("../lib/razorpayEnvironment");
 const payu_1 = require("../lib/payu");
 const paymentSettlement_1 = require("../lib/paymentSettlement");
 const cashfreeSettlement_1 = require("../lib/cashfreeSettlement");
+const googlePurchases_1 = require("../lib/googlePurchases");
 const router = (0, express_1.Router)();
 const mapPaymentRow = (row) => ({
     _id: String(row.id),
@@ -35,6 +36,9 @@ const mapPaymentStatusRow = (row) => ({
     amount: row.amount ?? undefined,
     method: row.method ?? undefined,
     paymentId: row.payment_id ?? undefined,
+    failureReason: String(row.status || '') === 'failed' && String(row.method || '').toLowerCase() === 'cashfree'
+        ? row.payment_id ? 'provider_failed' : 'expired'
+        : undefined,
     createdAt: (0, dbHelpers_1.toIsoString)(row.created_at),
     updatedAt: (0, dbHelpers_1.toIsoString)(row.updated_at),
 });
@@ -95,6 +99,11 @@ const getAdminPaymentRows = async () => {
        p.amount,
        p.status,
        p.transaction_id,
+       CASE
+         WHEN p.status = 'failed' AND LOWER(p.method) = 'cashfree' AND p.transaction_id LIKE 'cf_%' THEN 'expired'
+         WHEN p.status = 'failed' AND LOWER(p.method) = 'cashfree' THEN 'provider_failed'
+         ELSE NULL
+       END AS failure_reason,
        p.created_at,
        p.updated_at
      FROM payments p
@@ -109,6 +118,11 @@ const getAdminPaymentRows = async () => {
        COALESCE(ps.amount, o.total, 0) AS amount,
        ps.status,
        COALESCE(ps.payment_id, ps.token) AS transaction_id,
+       CASE
+         WHEN ps.status = 'failed' AND LOWER(COALESCE(ps.method, o.payment_method, '')) = 'cashfree' AND ps.payment_id IS NULL THEN 'expired'
+         WHEN ps.status = 'failed' AND LOWER(COALESCE(ps.method, o.payment_method, '')) = 'cashfree' THEN 'provider_failed'
+         ELSE NULL
+       END AS failure_reason,
        ps.created_at,
        ps.updated_at
      FROM payment_status ps
@@ -132,6 +146,7 @@ const getAdminPaymentRows = async () => {
         amount: Number(row.amount),
         status: row.status,
         transactionId: row.transaction_id,
+        failureReason: row.failure_reason || undefined,
         createdAt: (0, dbHelpers_1.toIsoString)(row.created_at),
         updatedAt: (0, dbHelpers_1.toIsoString)(row.updated_at),
     }));
@@ -390,8 +405,11 @@ const reconcileRecentGatewayPayments = async (limit = 50) => {
         ['PayU', exports.reconcilePayUToken],
         ['Cashfree', async (token) => (await (0, cashfreeSettlement_1.reconcileCashfreeToken)(token)).row],
     ]) {
+        const statusFilter = method === 'Cashfree'
+            ? "(status = 'pending' OR (status = 'failed' AND payment_id IS NULL))"
+            : "status IN ('pending', 'failed')";
         const rows = await (0, db_1.dbQuery)(`SELECT token, status FROM payment_status
-        WHERE status IN ('pending', 'failed') AND method = ?
+         WHERE method = ? AND ${statusFilter}
         ORDER BY updated_at DESC LIMIT ${safeLimit}`, [method]);
         for (const row of rows) {
             try {
@@ -536,6 +554,8 @@ router.post('/admin/cod-paid/:orderId', auth_1.auth, auth_1.adminOnly, async (re
         }
         const paidRows = await (0, db_1.dbQuery)("SELECT * FROM payments WHERE order_id = ? AND status = 'paid' AND LOWER(method) IN ('cod', 'cash on delivery') ORDER BY updated_at DESC LIMIT 1", [orderId]);
         if (paidRows[0]) {
+            const paidTransactionId = String(paidRows[0].transaction_id || '');
+            void (0, googlePurchases_1.sendVerifiedGooglePurchaseForOrder)(orderId, paidTransactionId, paidTransactionId).catch(() => { });
             return res.json({ ok: true, orderId, status: 'paid', alreadyPaid: true, payment: mapPaymentRow(paidRows[0]) });
         }
         const amount = Number(orderRow.total || 0);
@@ -567,6 +587,7 @@ router.post('/admin/cod-paid/:orderId', auth_1.auth, auth_1.adminOnly, async (re
             method,
             customerEmail: orderRow.customer_email,
         }).catch(() => { });
+        void (0, googlePurchases_1.sendVerifiedGooglePurchaseForOrder)(orderId, transactionId, transactionId).catch(() => { });
         return res.json({ ok: true, orderId, status: 'paid', paymentId: transactionId, payment: refreshedRows[0] ? mapPaymentRow(refreshedRows[0]) : undefined });
     }
     catch (err) {
@@ -614,6 +635,9 @@ router.get('/status/:token', async (req, res) => {
             catch {
                 // ignore reconciliation errors; fall back to current stored status
             }
+        }
+        if (String(current.status) === 'paid' && String(current.method || '').toLowerCase() === 'cashfree') {
+            void (0, purchaseTracking_1.sendVerifiedPurchaseForOrder)(current.order_id, current.payment_id || undefined, current.token);
         }
         res.json(await mapPaymentStatusForClient(current));
     }

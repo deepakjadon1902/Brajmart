@@ -86,7 +86,7 @@ test('Cashfree keeps an unsettled attempt pending but expires an inactive unpaid
   mockGatewayPayment(expired, [{ ...payment, payment_status: 'PENDING' }]);
   assert.equal((await gateway.checkCashfreePayment(token, 199.99)).status, 'pending');
   mockGatewayPayment(expired, [{ ...payment, payment_status: 'FAILED' }]);
-  assert.deepEqual(await gateway.checkCashfreePayment(token, 199.99), { status: 'failed' });
+  assert.deepEqual(await gateway.checkCashfreePayment(token, 199.99), { status: 'failed', paymentId: '1876534', providerStatus: 'FAILED' });
   mockGatewayPayment({ ...order, order_status: 'ACTIVE' }, [{ ...payment, payment_status: 'USER_DROPPED' }]);
   assert.equal((await gateway.checkCashfreePayment(token, 199.99)).session.paymentSessionId, 'session_fixture');
 });
@@ -118,6 +118,26 @@ test('an unattempted Cashfree expiry releases stock once and sends an expiry not
   assert.match(savedOrder.status_history, /no payment attempts/);
   assert.equal(releases, 1);
   assert.deepEqual(sent, [[savedOrder, 'expired', '', 'Cashfree', 199.99]]);
+});
+
+test('reconciliation backfills a provider ID for an older failed Cashfree attempt', async (t) => {
+  const settlement = require('../src/lib/cashfreeSettlement');
+  const attempt = { token, method: 'Cashfree', order_id: 42, amount: 199.99, status: 'failed', payment_id: null };
+  let transactionId = token;
+  t.mock.method(db, 'dbQuery', async () => [{ ...attempt }]);
+  t.mock.method(db, 'withDbTransaction', async execute => execute({
+    query: async () => [[attempt]],
+    execute: async (sql, values) => {
+      if (sql.startsWith('UPDATE payment_status')) attempt.payment_id = values[0];
+      if (sql.startsWith('UPDATE payments')) transactionId = values[0];
+    },
+  }));
+  mockGatewayPayment({ ...order, order_status: 'EXPIRED' }, [{ ...payment, payment_status: 'FAILED' }]);
+
+  const result = await settlement.reconcileCashfreeToken(token);
+  assert.equal(result.row.payment_id, payment.cf_payment_id);
+  assert.equal(attempt.payment_id, payment.cf_payment_id);
+  assert.equal(transactionId, payment.cf_payment_id);
 });
 
 test('checkout expiry emails distinguish no attempt from a decline and omit the private token and delivery ETA', async (t) => {

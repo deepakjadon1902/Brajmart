@@ -18,6 +18,7 @@ type PaymentStatusResponse = {
   amount?: number | string | null;
   method?: string | null;
   paymentId?: string | null;
+  failureReason?: 'expired' | 'provider_failed' | string;
   customerPhone?: string | null;
   items?: OrderItem[];
 };
@@ -49,13 +50,14 @@ const PaymentStatusPage = () => {
   const [amount, setAmount] = useState<number | null>(null);
   const [method, setMethod] = useState<string | null>(null);
   const [paymentId, setPaymentId] = useState<string | null>(null);
+  const [failureReason, setFailureReason] = useState<string | null>(null);
   const [customerPhone, setCustomerPhone] = useState<string | null>(null);
   const [orderItems, setOrderItems] = useState<OrderItem[] | null>(null);
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [estimatedDelivery, setEstimatedDelivery] = useState<string | null>(null);
   const clearCart = useCartStore((state) => state.clearCart);
   const canResumeCashfree = status === 'pending' && canResume && method?.toLowerCase() === 'cashfree';
-  const closedCashfree = status === 'failed' && method?.toLowerCase() === 'cashfree';
+  const closedCashfree = status === 'failed' && method?.toLowerCase() === 'cashfree' && failureReason !== 'provider_failed';
 
   useEffect(() => {
     let active = true;
@@ -67,6 +69,7 @@ const PaymentStatusPage = () => {
     setMethod(null);
     setAmount(null);
     setPaymentId(null);
+    setFailureReason(null);
     setCustomerPhone(null);
     setTrackingId(null);
     setEstimatedDelivery(null);
@@ -81,6 +84,7 @@ const PaymentStatusPage = () => {
         setAmount(data.amount === null || data.amount === undefined ? null : Number(data.amount));
         setMethod(data.method || null);
         setPaymentId(data.paymentId || null);
+        setFailureReason(data.failureReason || null);
         setCustomerPhone(data.customerPhone || null);
         if (Array.isArray(data.items)) setOrderItems(data.items);
       } catch {
@@ -108,6 +112,7 @@ const PaymentStatusPage = () => {
         setAmount(data.amount === null || data.amount === undefined ? null : Number(data.amount));
         setMethod(data.method || null);
         setPaymentId(data.paymentId || null);
+        setFailureReason(data.failureReason || null);
         setCustomerPhone(data.customerPhone || null);
         if (Array.isArray(data.items)) setOrderItems(data.items);
       } catch {
@@ -226,7 +231,7 @@ const PaymentStatusPage = () => {
                 </h1>
                 <p className="text-muted-foreground text-sm">
                   {closedCashfree
-                    ? 'This Cashfree order closed without a confirmed payment. If money was debited, contact support before trying again. Otherwise, return to checkout to place a new order.'
+                    ? 'This Cashfree checkout expired without a captured payment. If money was debited, contact support before trying again. Otherwise, return to checkout to place a new order.'
                     : 'The payment was not completed. If money was debited, contact support before trying again.'}
                 </p>
               </>

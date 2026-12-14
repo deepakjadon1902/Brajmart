@@ -14,6 +14,7 @@ type AdminPayment = {
   amount: number;
   status: string;
   transactionId?: string;
+  failureReason?: 'expired' | 'provider_failed' | string;
   createdAt?: string;
   _id?: string;
 };
@@ -75,6 +76,8 @@ const AdminPayments = () => {
 
   const paidPayments = payments.filter((p) => p.status === 'paid');
   const failedPayments = payments.filter((p) => p.status === 'failed');
+  const paymentStatusLabel = (payment: AdminPayment) =>
+    payment.status === 'failed' && payment.failureReason === 'expired' ? 'expired' : payment.status;
   const codOrders = orders.filter(isCodOrder);
   const paidCodOrderIds = new Set(
     paidPayments
@@ -273,7 +276,7 @@ const AdminPayments = () => {
         <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-lg font-semibold text-white">Transaction History</h2>
-            <p className="text-xs text-slate-400">Download all transactions or only failed payment attempts.</p>
+            <p className="text-xs text-slate-400">Download all transactions or only failed/expired checkout attempts.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <AdminExportActions
@@ -340,15 +343,20 @@ const AdminPayments = () => {
                       <td className="px-5 py-3 text-white font-medium">INR {p.amount.toLocaleString('en-IN')}</td>
                       <td className="px-5 py-3 text-slate-400 text-xs hidden md:table-cell">{new Date(p.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="px-5 py-3">
-                        <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                          <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium border ${
                           p.status === 'paid' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
                           p.status === 'pending' ? 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20' :
                           p.status === 'refunded' ? 'bg-blue-500/10 text-blue-400 border-blue-500/20' :
-                          'bg-red-500/10 text-red-400 border-red-500/20'
-                        }`}>{p.status}</span>
+                           p.failureReason === 'expired' ? 'bg-orange-500/10 text-orange-300 border-orange-500/20' :
+                           'bg-red-500/10 text-red-400 border-red-500/20'
+                         }`}>{paymentStatusLabel(p)}</span>
                       </td>
                       <td className="px-5 py-3">
-                        <span className="text-xs text-slate-500">{p.status === 'pending' ? 'Auto verifying...' : '-'}</span>
+                         <span className="text-xs text-slate-500">
+                           {p.status === 'pending' ? 'Auto verifying...'
+                             : p.failureReason === 'expired' ? 'No payment attempt captured'
+                               : p.failureReason === 'provider_failed' ? 'Gateway attempt not captured' : '-'}
+                         </span>
                       </td>
                     </tr>
                   ))}

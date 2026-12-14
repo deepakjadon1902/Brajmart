@@ -7,7 +7,7 @@ type CashfreeResult = {
 };
 
 type CashfreeFactory = (options: { mode: CashfreeCheckoutSession['mode'] }) => {
-  checkout: (options: { paymentSessionId: string; redirectTarget: '_self' }) =>
+  checkout: (options: { paymentSessionId: string; redirectTarget: '_modal' }) =>
     Promise<CashfreeResult | undefined> | undefined;
 };
 
@@ -49,7 +49,9 @@ export const loadCashfree = () => {
 
 export const launchCashfree = async (session: CashfreeCheckoutSession) => {
   const Cashfree = await loadCashfree();
-  // A redirect can return via the browser's back/forward cache without
+  // Keep the hosted payment in a Cashfree modal so customers do not lose the
+  // BrajMart checkout context while completing bank/UPI authentication.
+  // A redirect can still return via the browser's back/forward cache without
   // completing the original SDK promise. Recheck that order on restoration.
   const listener = new AbortController();
   const restored = new Promise<undefined>((resolve) => {
@@ -61,7 +63,7 @@ export const launchCashfree = async (session: CashfreeCheckoutSession) => {
   try {
     const result = await Promise.race([restored, Cashfree({ mode: session.mode }).checkout({
       paymentSessionId: session.paymentSessionId,
-      redirectTarget: '_self',
+      redirectTarget: '_modal',
     })]);
     if (result?.error) throw new Error(result.error.message || 'Unable to open Cashfree checkout.');
     // Give a submitted navigation time to commit. Never time out an open

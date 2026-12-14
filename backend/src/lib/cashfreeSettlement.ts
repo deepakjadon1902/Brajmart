@@ -8,12 +8,15 @@ import { markCouponUsed } from './orderPricing';
 import { sendPaymentOutcomeNotices } from './paymentNotices';
 import { sendVerifiedPurchaseForOrder } from './purchaseTracking';
 
-type CashfreeOutcome = { status: 'paid'; paymentId: string } | { status: 'failed'; expiredWithoutAttempt?: boolean };
+type CashfreeOutcome =
+  | { status: 'paid'; paymentId: string }
+  | { status: 'failed'; paymentId?: string; providerStatus?: string; expiredWithoutAttempt?: boolean };
 
 const settleCashfree = async (token: string, outcome: CashfreeOutcome) => {
   const { status } = outcome;
-  const paymentId = outcome.status === 'paid' ? outcome.paymentId : undefined;
+  const paymentId = outcome.paymentId;
   const expiredWithoutAttempt = outcome.status === 'failed' && outcome.expiredWithoutAttempt;
+  const providerStatus = outcome.status === 'failed' ? outcome.providerStatus : undefined;
   const changed = await withDbTransaction(async (connection) => {
     const [attempts] = await connection.query<RowDataPacket[]>(
       'SELECT * FROM payment_status WHERE token = ? FOR UPDATE', [token]
@@ -34,7 +37,9 @@ const settleCashfree = async (token: string, outcome: CashfreeOutcome) => {
       status: orderStatus,
       date: new Date().toISOString(),
       note: status === 'paid' ? 'Payment verified through Cashfree'
-        : expiredWithoutAttempt ? 'Cashfree checkout expired with no payment attempts' : 'Cashfree checkout closed without payment',
+        : expiredWithoutAttempt ? 'Cashfree checkout expired with no payment attempts'
+          : providerStatus ? `Cashfree payment attempt ${providerStatus.toLowerCase()}`
+            : 'Cashfree checkout closed without payment',
     });
     if (status === 'paid') {
       await convertReservationToSale(connection, Number(order.id), items);
@@ -64,6 +69,25 @@ const settleCashfree = async (token: string, outcome: CashfreeOutcome) => {
   });
 };
 
+const repairCashfreeFailureMetadata = async (token: string, paymentId: string) => {
+  await withDbTransaction(async (connection) => {
+    const [attempts] = await connection.query<RowDataPacket[]>(
+      'SELECT * FROM payment_status WHERE token = ? FOR UPDATE', [token]
+    );
+    const attempt = attempts[0];
+    if (attempt?.method !== 'Cashfree' || attempt.status !== 'failed' || attempt.payment_id) return;
+
+    await connection.execute(
+      "UPDATE payment_status SET payment_id = ?, updated_at = NOW() WHERE token = ? AND status = 'failed' AND payment_id IS NULL",
+      [paymentId, token]
+    );
+    await connection.execute(
+      "UPDATE payments SET transaction_id = ?, updated_at = NOW() WHERE order_id = ? AND status = 'failed' AND transaction_id = ?",
+      [paymentId, attempt.order_id, token]
+    );
+  });
+};
+
 export const reconcileCashfreeToken = async (token: string) => {
   const rows = await dbQuery(
     `SELECT ps.*, UNIX_TIMESTAMP(cs.expires_at) AS expires_epoch
@@ -71,7 +95,8 @@ export const reconcileCashfreeToken = async (token: string) => {
       WHERE ps.token = ? AND ps.method = 'Cashfree' LIMIT 1`, [token]
   );
   const current = rows[0];
-  if (!current || current.status !== 'pending') return { row: current };
+  const repairableFailure = current?.status === 'failed' && !current.payment_id;
+  if (!current || (current.status !== 'pending' && !repairableFailure)) return { row: current };
   const result = await checkCashfreePayment(token, Number(current.amount)).catch((error: unknown) => {
     const expiresAt = Number(current.expires_epoch) * 1000;
     // Create Order can fail before Cashfree has an order. After the original
@@ -83,6 +108,16 @@ export const reconcileCashfreeToken = async (token: string) => {
     throw error;
   });
   if (result.status === 'pending') return { row: current, session: result.session };
+  if (repairableFailure) {
+    if (result.status === 'failed' && 'paymentId' in result && result.paymentId) {
+      await repairCashfreeFailureMetadata(token, result.paymentId);
+    }
+    if (result.status === 'paid') {
+      console.error('Cashfree reported a paid transaction for a previously closed local checkout:', token);
+    }
+    const [refreshed] = await dbQuery('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
+    return { row: refreshed };
+  }
   await settleCashfree(token, result);
   const [refreshed] = await dbQuery('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
   return { row: refreshed };
@@ -99,7 +134,8 @@ export const startCashfreeExpiryReconciliation = () => {
       const expired = await dbQuery(
         `SELECT cs.id, cs.payment_token FROM checkout_sessions cs
            JOIN payment_status ps ON ps.token = cs.payment_token AND ps.method = 'Cashfree'
-          WHERE cs.id > ? AND cs.status = 'active' AND cs.expires_at < NOW() AND ps.status = 'pending'
+          WHERE cs.id > ? AND cs.status = 'active' AND cs.expires_at < NOW()
+            AND (ps.status = 'pending' OR (ps.status = 'failed' AND ps.payment_id IS NULL))
           ORDER BY cs.id LIMIT 25`, [lastSessionId]
       );
       for (const row of expired) {

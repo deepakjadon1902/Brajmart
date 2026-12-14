@@ -36,6 +36,9 @@ const mapPaymentStatusRow = (row: any) => ({
   amount: row.amount ?? undefined,
   method: row.method ?? undefined,
   paymentId: row.payment_id ?? undefined,
+  failureReason: String(row.status || '') === 'failed' && String(row.method || '').toLowerCase() === 'cashfree'
+    ? row.payment_id ? 'provider_failed' : 'expired'
+    : undefined,
   createdAt: toIsoString(row.created_at),
   updatedAt: toIsoString(row.updated_at),
 });
@@ -98,6 +101,11 @@ const getAdminPaymentRows = async () => {
        p.amount,
        p.status,
        p.transaction_id,
+       CASE
+         WHEN p.status = 'failed' AND LOWER(p.method) = 'cashfree' AND p.transaction_id LIKE 'cf_%' THEN 'expired'
+         WHEN p.status = 'failed' AND LOWER(p.method) = 'cashfree' THEN 'provider_failed'
+         ELSE NULL
+       END AS failure_reason,
        p.created_at,
        p.updated_at
      FROM payments p
@@ -112,6 +120,11 @@ const getAdminPaymentRows = async () => {
        COALESCE(ps.amount, o.total, 0) AS amount,
        ps.status,
        COALESCE(ps.payment_id, ps.token) AS transaction_id,
+       CASE
+         WHEN ps.status = 'failed' AND LOWER(COALESCE(ps.method, o.payment_method, '')) = 'cashfree' AND ps.payment_id IS NULL THEN 'expired'
+         WHEN ps.status = 'failed' AND LOWER(COALESCE(ps.method, o.payment_method, '')) = 'cashfree' THEN 'provider_failed'
+         ELSE NULL
+       END AS failure_reason,
        ps.created_at,
        ps.updated_at
      FROM payment_status ps
@@ -137,6 +150,7 @@ const getAdminPaymentRows = async () => {
     amount: Number(row.amount),
     status: row.status,
     transactionId: row.transaction_id,
+    failureReason: row.failure_reason || undefined,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
   }));
@@ -426,9 +440,12 @@ export const reconcileRecentGatewayPayments = async (limit = 50) => {
     ['PayU', reconcilePayUToken],
     ['Cashfree', async (token: string) => (await reconcileCashfreeToken(token)).row],
   ] as const) {
+    const statusFilter = method === 'Cashfree'
+      ? "(status = 'pending' OR (status = 'failed' AND payment_id IS NULL))"
+      : "status IN ('pending', 'failed')";
     const rows = await dbQuery<any>(
-      `SELECT token, status FROM payment_status
-        WHERE status IN ('pending', 'failed') AND method = ?
+        `SELECT token, status FROM payment_status
+         WHERE method = ? AND ${statusFilter}
         ORDER BY updated_at DESC LIMIT ${safeLimit}`, [method]
     );
     for (const row of rows) {

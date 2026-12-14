@@ -73,6 +73,8 @@ type CashfreePayment = {
   is_captured: boolean;
 };
 
+const terminalCashfreeStatuses = new Set(['FAILED', 'USER_DROPPED', 'CANCELLED', 'VOID']);
+
 export const isCashfreeToken = (token: string) => /^cf_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(token);
 export const cashfreeAmountMatches = (received: unknown, expected: number) =>
   (typeof received === 'number' || (typeof received === 'string' && /^\d+(\.\d{1,2})?$/.test(received)))
@@ -147,7 +149,17 @@ export const checkCashfreePayment = async (token: string, amount: number, { live
   if (order.order_status === 'EXPIRED' && payments.length === 0) {
     return { status: 'failed' as const, expiredWithoutAttempt: true as const };
   }
-  if (['EXPIRED', 'TERMINATED'].includes(order.order_status) && hasNoUnsettledAttempts) return { status: 'failed' as const };
+  if (['EXPIRED', 'TERMINATED'].includes(order.order_status) && hasNoUnsettledAttempts) {
+    const terminalAttempt = payments.find((payment) => terminalCashfreeStatuses.has(String(payment.payment_status).toUpperCase())
+      && payment.order_id === token && /^\d+$/.test(String(payment.cf_payment_id)));
+    return terminalAttempt
+      ? {
+        status: 'failed' as const,
+        paymentId: String(terminalAttempt.cf_payment_id),
+        providerStatus: String(terminalAttempt.payment_status).toUpperCase(),
+      }
+      : { status: 'failed' as const };
+  }
   return {
     status: 'pending' as const,
     session: order.order_status === 'ACTIVE' && hasNoUnsettledAttempts && order.payment_session_id

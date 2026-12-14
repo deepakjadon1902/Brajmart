@@ -960,7 +960,7 @@ const CheckoutPage = () => {
     {
       value: 'cashfree' as const,
       title: 'Cashfree',
-      subtitle: cashfreeEnabled ? 'UPI, cards, and net banking' : 'Cashfree is currently unavailable.',
+      subtitle: cashfreeEnabled ? 'Secure popup: UPI, cards, and net banking' : 'Cashfree is currently unavailable.',
       logo: CashfreeLogo,
       pills: cashfreeEnabled ? ['UPI', 'Cards', 'NetBanking'] : [],
       badge: cashfreeEnabled ? undefined : 'Unavailable',
@@ -1294,7 +1294,7 @@ const CheckoutPage = () => {
                       <p className="text-muted-foreground text-xs mt-1">
                         {wantsCodService
                           ? 'COD orders are confirmed directly. Please keep the payable amount ready at delivery.'
-                          : 'BrajMart never stores card details or UPI PIN. Payment status is confirmed by the gateway before your order is marked successful.'}
+                          : 'BrajMart never stores card details or UPI PIN. Keep your bank or UPI app open and complete any OTP/2FA prompt. Payment status is confirmed by Cashfree before your order is marked successful.'}
                       </p>
                     </div>
 
