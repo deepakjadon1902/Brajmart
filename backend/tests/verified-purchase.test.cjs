@@ -164,7 +164,11 @@ test('one valid captured payment sends server-owned value, contents and stable e
   assert.equal(event.custom_data.value, 199.99);
   assert.equal(event.custom_data.currency, 'INR');
   assert.deepEqual(event.custom_data.contents, [{ id: '101', quantity: 1, item_price: 199.99 }]);
-  assert.deepEqual(event.user_data, { client_user_agent: 'test-agent' });
+  assert.deepEqual(event.user_data, {
+    client_user_agent: 'test-agent',
+    fbp: 'fb.1.test',
+    fbc: 'fb.1.click',
+  });
   assert.equal(event.event_source_url, 'https://www.brajmart.com/checkout');
   assert.equal('payment_id' in event.custom_data, false);
   assert.equal('payment_method' in event.custom_data, false);
@@ -241,7 +245,7 @@ test('a verified purchase is not sent to Meta when marketing consent is absent',
   assert.equal(state.metaCalls.length, 0);
 });
 
-test('Meta order context stores consent and minimal browser metadata without visitor or contact identifiers', async () => {
+test('Meta order context stores consent and non-PII browser attribution identifiers without contact data', async () => {
   state.writes = [];
   await meta.captureMetaOrderContext(42, {
     marketingConsent: true,
@@ -250,7 +254,7 @@ test('Meta order context stores consent and minimal browser metadata without vis
     email: 'buyer@example.com', phone: '+911234567890',
   }, { headers: {} });
   const insert = state.writes.find(({ sql }) => sql.includes('INSERT INTO meta_order_contexts'));
-  assert.deepEqual(insert?.params, ['42', 'test-agent', 'https://www.brajmart.com/checkout', 'marketing-consent-v1']);
+  assert.deepEqual(insert?.params, ['42', 'test-agent', 'fb.1.test', 'fb.1.click', 'https://www.brajmart.com/checkout', 'marketing-consent-v1']);
 
   state.writes = [];
   await meta.captureMetaOrderContext(42, { marketingConsent: false }, { headers: {} });
@@ -517,18 +521,22 @@ test('malformed Meta success response is not recorded as sent', async () => {
   assert.equal(result.ok, false);
   assert.equal(state.eventStatus, 'failed');
 });
-test('Meta Purchase sends consented user agent without contact, cookie, IP, or payment identifiers', async () => {
+test('Meta Purchase sends consented browser identifiers without contact, IP, or payment identifiers', async () => {
   state.order.customer_email = '  TEST@Example.Com  ';
   state.order.billing_address = JSON.stringify({ mobile: '98765 43210' });
   state.context = { client_ip: '203.0.113.10', client_user_agent: 'Isolated QA Browser', fbp: 'fb.1.1700000000000.123456789', fbc: 'fb.1.1700000000000.test-click', event_source_url: 'https://www.brajmart.com/checkout', external_id: 'marketing-consent-v1' };
   await sendPurchase();
   const event = state.metaCalls[0].data[0];
-  assert.deepEqual(event.user_data, { client_user_agent: 'Isolated QA Browser' });
+  assert.deepEqual(event.user_data, {
+    client_user_agent: 'Isolated QA Browser',
+    fbp: 'fb.1.1700000000000.123456789',
+    fbc: 'fb.1.1700000000000.test-click',
+  });
   assert.equal(event.event_source_url, 'https://www.brajmart.com/checkout');
   assert.equal(event.action_source, 'website');
   assert.ok(!JSON.stringify(event).includes('TEST@Example.Com'));
   assert.ok(!JSON.stringify(event).includes('98765 43210'));
-  assert.ok(!JSON.stringify(event).includes('fb.1.1700000000000'));
+  assert.ok(JSON.stringify(event).includes('fb.1.1700000000000'));
   assert.ok(!JSON.stringify(event).includes('203.0.113.10'));
   assert.ok(!JSON.stringify(event).includes('pay_Real42'));
 });
@@ -539,6 +547,12 @@ test('Meta endpoint uses the BrajMart Pixel and configured API version', async (
   assert.equal(state.metaTargets[0].url.pathname, '/v25.0/1824114108557446/events');
   assert.equal(state.metaTargets[0].options.method, 'POST');
   assert.equal(state.metaTargets[0].options.headers['Content-Type'], 'application/json');
+});
+
+test('a stale configured Meta API version is replaced by the supported default', async () => {
+  process.env.META_CONVERSIONS_API_VERSION = 'v21.0';
+  await sendPurchase();
+  assert.equal(state.metaTargets[0].url.pathname, '/v25.0/1824114108557446/events');
 });
 test('a conflicting legacy dataset cannot send Purchase events to another Pixel', async () => {
   process.env.META_PIXEL_ID = '1824114108557446';
@@ -597,7 +611,11 @@ test('simultaneous retries recover an abandoned pending Purchase with the same e
 test('BLOB-encoded addresses are not sent to Meta', async () => {
   state.order.billing_address = Buffer.from(JSON.stringify({ mobile: '9876543210' }));
   await sendPurchase();
-  assert.deepEqual(state.metaCalls[0].data[0].user_data, { client_user_agent: 'test-agent' });
+  assert.deepEqual(state.metaCalls[0].data[0].user_data, {
+    client_user_agent: 'test-agent',
+    fbp: 'fb.1.test',
+    fbc: 'fb.1.click',
+  });
 });
 
 test('a repeated signed paid callback retries a failed Meta delivery without recreating the order', async () => {

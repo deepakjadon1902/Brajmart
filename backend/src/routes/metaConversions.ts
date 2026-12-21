@@ -7,7 +7,10 @@ import { verifyCashfreePurchase } from '../lib/purchasePaymentVerification';
 const router = express.Router();
 
 const META_PIXEL_ID = '1824114108557446';
-const DEFAULT_API_VERSION = 'v21.0';
+// Keep the fallback aligned with Meta's current Conversions API documentation.
+// A stale default makes every verified Purchase fail when the host does not
+// explicitly override META_CONVERSIONS_API_VERSION.
+const DEFAULT_API_VERSION = 'v25.0';
 const DEFAULT_SITE_URL = 'https://www.brajmart.com';
 
 const ALLOWED_EVENTS = new Set([
@@ -215,19 +218,31 @@ const normalizeSourceUrl = (value: unknown, req: express.Request) =>
 const normalizeMetaContext = (value: unknown) => {
   const raw = parseObject(value);
   const marketingConsent = raw.marketingConsent === true;
+  const cleanBrowserIdentifier = (candidate: unknown) => {
+    const identifier = cleanString(candidate);
+    return /^[A-Za-z0-9._:-]{1,255}$/.test(identifier) ? identifier : '';
+  };
   return {
     marketingConsent,
     clientUserAgent: marketingConsent ? cleanString(raw.clientUserAgent).slice(0, 500) : '',
     eventSourceUrl: marketingConsent ? sanitizeSourceUrl(raw.eventSourceUrl) : '',
+    fbp: marketingConsent ? cleanBrowserIdentifier(raw.fbp) : '',
+    fbc: marketingConsent ? cleanBrowserIdentifier(raw.fbc) : '',
   };
 };
 
-const getMetaConfig = () => ({
-  token: cleanString(process.env.META_CONVERSIONS_API_TOKEN),
-  hasPixelMismatch: [process.env.META_PIXEL_ID, process.env.META_DATASET_ID]
-    .map(cleanString).some((pixelId) => pixelId && pixelId !== META_PIXEL_ID),
-  apiVersion: cleanString(process.env.META_CONVERSIONS_API_VERSION) || DEFAULT_API_VERSION,
-});
+const getMetaConfig = () => {
+  const configuredApiVersion = cleanString(process.env.META_CONVERSIONS_API_VERSION);
+  return {
+    token: cleanString(process.env.META_CONVERSIONS_API_TOKEN),
+    hasPixelMismatch: [process.env.META_PIXEL_ID, process.env.META_DATASET_ID]
+      .map(cleanString).some((pixelId) => pixelId && pixelId !== META_PIXEL_ID),
+    // Do not allow an old hosting variable such as v21.0 to keep the store on
+    // a retired endpoint. Update this allow-list when Meta publishes a new
+    // supported Graph API version.
+    apiVersion: configuredApiVersion === DEFAULT_API_VERSION ? configuredApiVersion : DEFAULT_API_VERSION,
+  };
+};
 
 const sendMetaConversionApiEvent = async (input: {
   eventName: string;
@@ -250,6 +265,12 @@ const sendMetaConversionApiEvent = async (input: {
     return { ok: false, skipped: true, reason: 'meta_client_user_agent_missing' };
   }
 
+  const userData = Object.fromEntries(Object.entries({
+    client_user_agent: clientUserAgent,
+    fbp: cleanString(input.userData?.fbp),
+    fbc: cleanString(input.userData?.fbc),
+  }).filter(([, value]) => value));
+
   const payload: Record<string, unknown> = {
     data: [{
       event_name: EVENT_NAME_MAP[input.eventName] || input.eventName,
@@ -257,9 +278,9 @@ const sendMetaConversionApiEvent = async (input: {
       event_id: input.eventId,
       event_source_url: input.eventSourceUrl || DEFAULT_SITE_URL,
       action_source: 'website',
-      // The consented user agent is required for a website event. No contact,
-      // cookie, IP, payment, or customer account identifiers are included.
-      user_data: { client_user_agent: clientUserAgent },
+      // The consented user agent is required for a website event. fbp/fbc are
+      // Meta browser/click identifiers and must be sent unhashed when present.
+      user_data: userData,
       custom_data: input.customData,
     }],
   };
@@ -352,18 +373,20 @@ export const captureMetaOrderContext = async (orderId: number | string, value: u
   await dbExecute(
     `INSERT INTO meta_order_contexts
       (order_id, client_ip, client_user_agent, fbp, fbc, event_source_url, external_id)
-     VALUES (?, NULL, ?, NULL, NULL, ?, ?)
+      VALUES (?, NULL, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
       client_ip = NULL,
       client_user_agent = VALUES(client_user_agent),
-      fbp = NULL,
-      fbc = NULL,
+      fbp = VALUES(fbp),
+      fbc = VALUES(fbc),
       event_source_url = VALUES(event_source_url),
       external_id = VALUES(external_id),
       updated_at = NOW()`,
     [
       orderIdString,
       context.clientUserAgent || null,
+      context.fbp || null,
+      context.fbc || null,
       context.eventSourceUrl || DEFAULT_SITE_URL,
       META_MARKETING_CONSENT_MARKER,
     ]
@@ -378,6 +401,8 @@ const getMetaOrderContext = async (orderId: string) => {
     marketingConsent: cleanString(row.external_id) === META_MARKETING_CONSENT_MARKER,
     clientUserAgent: cleanString(row.client_user_agent),
     eventSourceUrl: sanitizeSourceUrl(row.event_source_url),
+    fbp: cleanString(row.fbp),
+    fbc: cleanString(row.fbc),
   };
 };
 
@@ -466,7 +491,11 @@ export const sendVerifiedMetaPurchaseForOrder = async (
       eventId,
       eventTime,
       eventSourceUrl: cleanString(options.eventSourceUrl) || storedSourceUrl || fallbackSourceUrl,
-      userData: { clientUserAgent: (storedContext as any).clientUserAgent },
+      userData: {
+        clientUserAgent: (storedContext as any).clientUserAgent,
+        fbp: (storedContext as any).fbp,
+        fbc: (storedContext as any).fbc,
+      },
       customData,
     });
     await markMetaConversionEvent(eventId, result.ok ? 'sent' : 'failed', result);

@@ -98,6 +98,20 @@ describe('metaPixel', () => {
     window.history.replaceState({}, '', '/');
   });
 
+  it('captures Meta browser and click identifiers in the consented attribution context', () => {
+    document.cookie = '_fbp=fb.1.1700000000000.123456789; path=/';
+    document.cookie = '_fbc=fb.1.1700000000000.test-click; path=/';
+
+    expect(getMetaAttributionContext()).toMatchObject({
+      marketingConsent: true,
+      fbp: 'fb.1.1700000000000.123456789',
+      fbc: 'fb.1.1700000000000.test-click',
+    });
+
+    document.cookie = '_fbp=; Max-Age=0; path=/';
+    document.cookie = '_fbc=; Max-Age=0; path=/';
+  });
+
   it('sends valid value fields as numbers to Meta Pixel', () => {
     trackMetaPixelEvent('AddToCart', { value: '9.90' });
 

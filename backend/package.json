@@ -12,6 +12,7 @@
     "test:integration": "node -r ts-node/register/transpile-only --test tests/integration/*.test.cjs",
     "test:tracking": "node -r ts-node/register/transpile-only --test tests/verified-purchase.test.cjs tests/google-purchases.test.cjs tests/google-consent.test.cjs tests/google-consent-route.test.cjs",
     "audit:tracking-public": "node scripts/auditMetaPublicSources.cjs",
+    "check:meta-purchase": "node scripts/checkMetaPurchaseTracking.cjs",
     "validate:google-purchase": "node scripts/validateGooglePurchase.cjs",
     "postinstall": "npm run build",
     "start": "node dist/index.js",

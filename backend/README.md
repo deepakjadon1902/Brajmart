@@ -130,6 +130,9 @@ Apply [`sql/migrate_meta_purchase_tracking.sql`](sql/migrate_meta_purchase_track
 to the application database when provisioning Meta Purchase tracking. The migration
 creates the order context and event deduplication tables if they are missing.
 Cashfree and historical Razorpay orders use these tables after payment verification.
+Run `npm run check:meta-purchase` from the backend host after configuring the
+Meta token and applying the migration. It is read-only and fails if the Pixel,
+API version, production test-code setting, or required table columns are wrong.
 
 ## GA4 purchase delivery
 

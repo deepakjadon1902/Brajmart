@@ -35,6 +35,8 @@ type MetaPixelParams = {
 type MetaPixelUserData = {
   email?: string;
   phone?: string;
+  fbp?: string;
+  fbc?: string;
 };
 
 type MetaPixelOptions = {
@@ -50,6 +52,8 @@ export type MetaAttributionContext = {
   marketingConsent: boolean;
   clientUserAgent?: string;
   eventSourceUrl?: string;
+  fbp?: string;
+  fbc?: string;
 };
 
 declare global {
@@ -81,6 +85,32 @@ const BROWSER_FALLBACK_EVENTS = new Set<MetaPixelEvent>([
 const getEventSourceUrl = () => {
   if (typeof window === 'undefined') return undefined;
   return `${window.location.origin}${window.location.pathname}`;
+};
+
+const getCookieValue = (name: string) => {
+  if (typeof document === 'undefined') return '';
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name.replace(/[.$?*|{}()[\]\\/+^]/g, '\\$&')}=([^;]*)`));
+  try { return match ? decodeURIComponent(match[1]) : ''; }
+  catch { return ''; }
+};
+
+const getMetaBrowserIdentifiers = () => {
+  if (typeof window === 'undefined' || !hasCookieConsent()) return {};
+  const fbp = getCookieValue('_fbp');
+  const storedFbc = getCookieValue('_fbc');
+  let fbc = storedFbc;
+  if (!fbc) {
+    try {
+      const fbclid = new URLSearchParams(window.location.search).get('fbclid');
+      if (fbclid && /^[A-Za-z0-9._-]+$/.test(fbclid)) fbc = `fb.1.${Date.now()}.${fbclid}`;
+    } catch {
+      // Invalid URL state cannot contribute an attribution identifier.
+    }
+  }
+  return {
+    ...(fbp ? { fbp } : {}),
+    ...(fbc ? { fbc } : {}),
+  };
 };
 
 export const toPositiveMetaValue = (value: unknown): number | undefined => {
@@ -125,6 +155,7 @@ export const getMetaAttributionContext = (): MetaAttributionContext => {
     ...(marketingConsent ? {
       clientUserAgent: window.navigator?.userAgent || undefined,
       eventSourceUrl: getEventSourceUrl(),
+      ...getMetaBrowserIdentifiers(),
     } : {}),
   };
 };
@@ -141,7 +172,10 @@ const sendMetaConversionEvent = (eventName: MetaPixelEvent, eventId: string, par
         eventId,
         marketingConsent: true,
         eventSourceUrl: options.eventSourceUrl || getEventSourceUrl(),
-        userData: { clientUserAgent: window.navigator?.userAgent || '' },
+        userData: {
+          clientUserAgent: window.navigator?.userAgent || '',
+          ...getMetaBrowserIdentifiers(),
+        },
         customData: {
           currency: DEFAULT_CURRENCY,
           ...params,
