@@ -108,12 +108,6 @@ const corsOptions: CorsOptionsDelegate<Request> = (req: Request, callback: (err:
 };
 const corsMiddleware = cors(corsOptions);
 app.use((req: Request, res: Response, next: NextFunction) => {
-  // PayU returns to this endpoint with a signed form POST from its own domain.
-  // It is a top-level browser navigation, so CORS does not apply. Skip the
-  // global origin rejection here; the callback route verifies PayU's SHA-512
-  // signature before it updates the order or redirects the customer.
-  const requestPath = String(req.path || '').replace(/\/+$/, '').toLowerCase();
-  if (requestPath === '/api/payu/callback') return next();
   return corsMiddleware(req, res, next);
 });
 

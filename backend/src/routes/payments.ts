@@ -9,7 +9,6 @@ import { markCouponUsed } from '../lib/orderPricing';
 import { sendVerifiedPurchaseForOrder } from '../lib/purchaseTracking';
 import { isCapturedRazorpayPayment, verifyCapturedRazorpayPayment } from '../lib/razorpayVerification';
 import { resolveRazorpayCredentials } from '../lib/razorpayEnvironment';
-import { verifyPayUTransaction } from '../lib/payu';
 import { updateOrderForPayment } from '../lib/paymentSettlement';
 import { reconcileCashfreeToken } from '../lib/cashfreeSettlement';
 import { sendVerifiedGooglePurchaseForOrder } from '../lib/googlePurchases';
@@ -394,22 +393,6 @@ export const reconcileRazorpayToken = async (token: string) => {
   return current;
 };
 
-export const reconcilePayUToken = async (token: string) => {
-  if (!token || !isDbConnected()) return null;
-  const rows = await dbQuery<any>('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
-  const current = rows[0];
-  if (!current || String(current.status) === 'paid' || String(current.method || '').toLowerCase() !== 'payu') return current || null;
-  const verified = await verifyPayUTransaction(token, Number(current.amount));
-  if (!verified.captured) return current;
-  return updateOrderForPayment({
-    token,
-    paymentId: verified.paymentId || String(current.payment_id || token),
-    status: 'paid',
-    note: 'Payment reconciled through PayU Verify Payment API',
-    provider: 'PayU',
-  });
-};
-
 export const reconcileRecentGatewayPayments = async (limit = 50) => {
   if (!isDbConnected()) return 0;
   let reconciled = 0;
@@ -437,7 +420,6 @@ export const reconcileRecentGatewayPayments = async (limit = 50) => {
   }
 
   for (const [method, reconcile] of [
-    ['PayU', reconcilePayUToken],
     ['Cashfree', async (token: string) => (await reconcileCashfreeToken(token)).row],
   ] as const) {
     const statusFilter = method === 'Cashfree'
@@ -678,17 +660,6 @@ router.get('/status/:token', async (req, res) => {
         return res.json({ ...await mapPaymentStatusForClient(row || current), canResume: Boolean(session) });
       } catch {
         return res.json(await mapPaymentStatusForClient(current));
-      }
-    }
-    if ((String(current.status) === 'pending' || String(current.status) === 'failed') && String(current.method || '').toLowerCase() === 'payu') {
-      try {
-        const reconciled = await reconcilePayUToken(token);
-        if (reconciled && String(reconciled.status) !== String(current.status)) {
-          const reconciledRows = await dbQuery<any>('SELECT * FROM payment_status WHERE token = ? LIMIT 1', [token]);
-          return res.json(await mapPaymentStatusForClient(reconciledRows[0] || current));
-        }
-      } catch {
-        // Keep displaying the current status if PayU is temporarily unreachable.
       }
     }
     if ((String(current.status) === 'pending' || String(current.status) === 'failed') && String(current.method || '') === 'Razorpay') {

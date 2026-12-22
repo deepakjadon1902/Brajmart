@@ -123,14 +123,14 @@ test('raw webhook bytes remain unchanged through the typed JSON parser', async (
   assert.equal(writes.length, 0);
 });
 
-test('retired PayU checkout endpoints reject creation and retries before database access', async () => {
-  for (const path of ['create-order', 'retry']) {
+test('retired PayU endpoints reject checkout and callbacks before database access', async () => {
+  for (const path of ['create-order', 'retry', 'callback']) {
     const response = await fetch(`${origin}/api/payu/${path}`, {
       method: 'POST', headers: headers(), body: JSON.stringify({ token: 'legacy-payu-attempt' }),
     });
     assert.equal(response.status, 410);
     assert.deepEqual(await response.json(), {
-      code: 'PAYMENT_UNAVAILABLE', message: 'Use Cashfree at checkout for online payments.',
+      code: 'PAYMENT_UNAVAILABLE', message: 'PayU has been retired. Use Cashfree at checkout for online payments.',
     });
   }
   assert.equal(queries.length, 0);

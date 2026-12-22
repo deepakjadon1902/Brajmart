@@ -50,7 +50,7 @@ export const updateOrderForPayment = async (params: {
   paymentId?: string;
   status: 'paid' | 'failed';
   note: string;
-  provider?: 'Razorpay' | 'PayU';
+  provider?: 'Razorpay';
   metaContext?: unknown;
   request?: any;
 }) => {

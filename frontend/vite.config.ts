@@ -29,7 +29,6 @@ export default defineConfig(({ isSsrBuild, mode }) => ({
       const env = loadEnv(mode, process.cwd(), 'VITE_');
       return renderTrackingHtml(html, {
         ga4MeasurementId: env.VITE_GA4_MEASUREMENT_ID?.trim() || undefined,
-        legacyGtmEnabled: env.VITE_ENABLE_LEGACY_GTM === 'true',
       });
     },
   }],

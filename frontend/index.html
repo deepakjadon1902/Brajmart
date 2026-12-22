@@ -327,23 +327,20 @@
           })();
           trackMetaPageView();
 
-          // Enable only after the account's conflicting tags have been cleaned up.
-          var legacyGtmEnabled = "__BRAJMART_LEGACY_GTM__" === true;
-          window.__brajmartLegacyGtmEnabled = legacyGtmEnabled;
-          if (legacyGtmEnabled) {
-            window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
-            loadScript('https://www.googletagmanager.com/gtm.js?id=GTM-PBFHQWC4');
-          } else {
-            window.gtag('js', new Date());
-            var primaryGoogleTag = /^G-[A-Z0-9]+$/.test(BRAJMART_GA4_MEASUREMENT_ID)
-              ? BRAJMART_GA4_MEASUREMENT_ID
-              : 'AW-17517087439';
-            loadScript('https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(primaryGoogleTag));
-            if (/^G-[A-Z0-9]+$/.test(BRAJMART_GA4_MEASUREMENT_ID)) {
-              window.gtag('config', BRAJMART_GA4_MEASUREMENT_ID, { send_page_view: false });
-            }
-            window.gtag('config', 'AW-17517087439', { send_page_view: false });
+          // The legacy GTM container is retired. Do not make its loading configurable from
+          // an environment variable: the published container contains stale
+          // Purchase tags and a foreign Meta Pixel. Keep one controlled Google
+          // tag path until the external account is cleaned and re-audited.
+          window.__brajmartLegacyGtmEnabled = false;
+          window.gtag('js', new Date());
+          var primaryGoogleTag = /^G-[A-Z0-9]+$/.test(BRAJMART_GA4_MEASUREMENT_ID)
+            ? BRAJMART_GA4_MEASUREMENT_ID
+            : 'AW-17517087439';
+          loadScript('https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(primaryGoogleTag));
+          if (/^G-[A-Z0-9]+$/.test(BRAJMART_GA4_MEASUREMENT_ID)) {
+            window.gtag('config', BRAJMART_GA4_MEASUREMENT_ID, { send_page_view: false });
           }
+          window.gtag('config', 'AW-17517087439', { send_page_view: false });
         };
         window.__brajmartLoadMarketing = loadMarketing;
         window.__brajmartTrackMetaPageView = function () {
