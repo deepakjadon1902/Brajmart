@@ -9,7 +9,10 @@ export const getGooglePurchaseContext = async (): Promise<GoogleContext> => {
   const measurementId = GOOGLE_MEASUREMENT_ID;
   const base = { measurementId, analyticsConsent: hasCookieConsent() };
   if (!base.analyticsConsent || typeof window === 'undefined') return base;
-  const grantReady = await waitForAnalyticsConsentGrant();
+  // Checkout may follow the consent click immediately. Give the server enough
+  // time to issue the HttpOnly grant cookie so the order can retain its real
+  // GA4 client/session identifiers instead of silently losing purchase joins.
+  const grantReady = await waitForAnalyticsConsentGrant(2_000);
   if (!hasCookieConsent()) return { measurementId, analyticsConsent: false };
   if (!grantReady) return base;
   const gtag = (window as Window & { gtag?: (...args: unknown[]) => void }).gtag;

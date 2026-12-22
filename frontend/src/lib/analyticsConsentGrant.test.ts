@@ -61,7 +61,7 @@ it('lets checkout continue while the browser consent grant is still pending', as
   fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finishGrant = resolve; }));
   const request = issueAnalyticsConsentGrant();
   const checkoutWait = waitForAnalyticsConsentGrant();
-  await vi.advanceTimersByTimeAsync(250);
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(await checkoutWait).toBe(false);
   finishGrant?.({ ok: true, status: 204 });
   expect(await request).toBe(true);

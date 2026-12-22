@@ -192,7 +192,11 @@ export const sendVerifiedGooglePurchaseForOrder = async (orderId: string | numbe
   const sessionId = Number(context.session_id);
   const payload = {
     client_id: context.client_id, timestamp_micros: Math.floor(eventTime * 1000),
-    consent: { ad_user_data: 'DENIED', ad_personalization: 'DENIED' },
+    // This path is reachable only with an active server-issued grant created
+    // by the site's explicit optional marketing-consent action. Reflect that
+    // grant in the Measurement Protocol request instead of discarding the
+    // consent signal on the server-owned purchase event.
+    consent: { ad_user_data: 'GRANTED', ad_personalization: 'GRANTED' },
     events: [{ name: 'purchase', params: { ...params, ...(Number.isSafeInteger(sessionId) && sessionId > 0 ? { session_id: sessionId } : {}), engagement_time_msec: 1 } }],
   };
   return withGoogleSendSlot(() => withDbTransaction(async (connection) => {

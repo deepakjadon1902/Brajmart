@@ -246,7 +246,7 @@ const readCampaign = (search: string) => {
   const campaign = new URLSearchParams();
   for (const name of campaignParameters) {
     const value = query.get(name);
-    if (value && /^[\p{L}\p{N}_.~ +\-]{1,150}$/u.test(value)) campaign.set(name, value);
+    if (value && /^[\p{L}\p{N}_.~ +-]{1,150}$/u.test(value)) campaign.set(name, value);
   }
   return campaign;
 };

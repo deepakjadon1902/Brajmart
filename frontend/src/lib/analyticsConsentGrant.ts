@@ -139,15 +139,20 @@ export const retryPendingAnalyticsConsentRevocation = () => {
   return revokeAnalyticsConsentGrant();
 };
 
-/** Do not collect client identifiers while a newly accepted grant is still being issued. */
-export const waitForAnalyticsConsentGrant = async () => {
+/**
+ * Wait long enough for the HttpOnly grant cookie to be set before checkout
+ * snapshots the Google client/session identifiers. A short wait here can
+ * permanently lose purchase attribution when the visitor accepts cookies and
+ * submits checkout immediately after the banner closes.
+ */
+export const waitForAnalyticsConsentGrant = async (timeoutMs = 2_000) => {
   if (hasPendingRevocation()) return false;
   const pending = latestGrantRequest;
   if (!pending) return currentGrantState !== 'failed';
   const revision = consentActionRevision;
   // The grant request can finish independently of a shopper submitting payment.
   return new Promise<boolean>((resolve) => {
-    const timer = window.setTimeout(() => resolve(false), 250);
+    const timer = window.setTimeout(() => resolve(false), timeoutMs);
     const finish = (granted: boolean) => {
       window.clearTimeout(timer);
       resolve(granted && revision === consentActionRevision && !hasPendingRevocation());
