@@ -18,6 +18,7 @@ import { insertAdminAuditLog } from '../lib/adminAudit';
 import { cancelCartRemindersForOrder } from '../lib/cartFollowups';
 import { triggerRecentGatewayReconciliation } from './payments';
 import { capturePurchaseOrderContext } from '../lib/purchaseTracking';
+import { publishCatalogUpdate } from '../lib/catalogEvents';
 
 const router = Router();
 const codOrderLimiter = rateLimit('cod-order-create', {
@@ -542,6 +543,7 @@ router.post('/', codOrderLimiter, optionalAuth, async (req: AuthRequest, res) =>
 
     try {
       await withDbTransaction((connection) => reserveInventoryForOrder(connection, Number(orderId), priced.items));
+      publishCatalogUpdate();
     } catch (err) {
       await dbExecute(
         'UPDATE orders SET status = ?, status_history = ?, updated_at = NOW() WHERE id = ?',
@@ -727,10 +729,16 @@ router.put('/:id/status', auth, adminOnly, async (req: AuthRequest, res) => {
     if (statusChanged) {
       const orderItems = parseJson(row.items, []);
       if (nextStatus === 'cancelled') {
-        await withDbTransaction((connection) => releaseInventoryForOrder(connection, Number(req.params.id), orderItems)).catch(() => {});
+        try {
+          await withDbTransaction((connection) => releaseInventoryForOrder(connection, Number(req.params.id), orderItems));
+          publishCatalogUpdate();
+        } catch { /* preserve the existing order-status response path */ }
       }
       if (nextStatus === 'delivered' && String(row.status || '') !== 'delivered') {
-        await withDbTransaction((connection) => convertReservationToSale(connection, Number(req.params.id), orderItems)).catch(() => {});
+        try {
+          await withDbTransaction((connection) => convertReservationToSale(connection, Number(req.params.id), orderItems));
+          publishCatalogUpdate();
+        } catch { /* preserve the existing order-status response path */ }
       }
     }
 

@@ -299,9 +299,12 @@ const AdminInventory = () => {
                       <td className="px-4 py-3 text-white">{product.availableQuantity ?? 'Unmanaged'}</td>
                       <td className="px-4 py-3 text-slate-300">{product.lowStockThreshold}</td>
                       <td className="px-4 py-3">
-                        <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass[product.status]}`}>
-                          {statusLabel[product.status]}
-                        </span>
+                        <div className="space-y-1">
+                          <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass[product.status]}`}>
+                            {statusLabel[product.status]}
+                          </span>
+                          {product.manualOutOfStock && <p className="text-[11px] font-medium text-red-300">Manual restriction</p>}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-400">{formatDate(product.updatedAt)}</td>
                       <td className="px-4 py-3">
@@ -682,6 +685,7 @@ const CorrectionModal = ({ item, onClose, onSaved }: { item: InventoryAuditItem;
                       <option value="true">In stock</option>
                       <option value="false">Out of stock</option>
                     </select>
+                    <p className="mt-2 text-xs text-slate-500">In Stock clears a manual out-of-stock restriction; sellable quantity still controls the final result.</p>
                     {fieldIssues.map((issue) => (
                       <p key={issue.code} className="mt-2 text-xs text-slate-400">{issue.message} {issue.recommendedCorrection || ''}</p>
                     ))}

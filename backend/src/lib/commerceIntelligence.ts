@@ -5,6 +5,7 @@ import { paidOnlinePaymentExistsSql } from './orderVisibility';
 import { mapProductRow } from '../routes/products';
 import type { AuthRequest } from '../middleware/auth';
 import { insertAdminAuditLog } from './adminAudit';
+import { resolveInventoryAvailability } from './inventoryAvailability';
 
 type OrderItem = {
   productId?: string | number;
@@ -133,6 +134,7 @@ export const ensureCommerceIntelligenceSchema = () => {
 const validProductWhere = (alias = 'p') => `
   ${alias}.archived_at IS NULL
   AND ${alias}.price > 0
+  AND COALESCE(${alias}.manual_stock_override, 1) <> 0
   AND ${alias}.in_stock = 1
   AND (
     ${alias}.stock_quantity IS NULL
@@ -391,18 +393,27 @@ export const getPublicBundles = async (opts: { location?: string; limit?: number
      LEFT JOIN subcategories s ON p.subcategory_id = s.id
      LEFT JOIN (${approvedReviewAggregateSql}) ra ON ra.product_id = p.id
      WHERE bp.bundle_id IN (${bundles.map(() => '?').join(',')})
-       AND ${validProductWhere('p')}
      ORDER BY bp.bundle_id ASC, bp.sort_order ASC, bp.id ASC`,
     bundles.map((bundle: any) => bundle.id)
   );
   const grouped = new Map<number, any[]>();
   for (const row of products) {
     const bundleId = Number(row.bundle_id);
-    grouped.set(bundleId, [...(grouped.get(bundleId) || []), mapProductRow(row)]);
+    grouped.set(bundleId, [...(grouped.get(bundleId) || []), row]);
   }
   return bundles
-    .map((bundle: any) => mapBundleRow(bundle, grouped.get(Number(bundle.id)) || []))
-    .filter((bundle: any) => bundle.products.length > 0);
+    .map((bundle: any) => {
+      const componentRows = grouped.get(Number(bundle.id)) || [];
+      const availableProducts = componentRows
+        .filter((row: any) => Number(row.price || 0) > 0 && resolveInventoryAvailability(row).isPurchasable)
+        .map(mapProductRow);
+      // Bundles are atomic: never expose a partial bundle when one mandatory
+      // component is archived or unavailable.
+      return componentRows.length > 0 && availableProducts.length === componentRows.length
+        ? mapBundleRow(bundle, availableProducts)
+        : null;
+    })
+    .filter(Boolean);
 };
 
 export const getAdminBundles = async () => {
@@ -410,7 +421,7 @@ export const getAdminBundles = async () => {
   const rows = await dbQuery<any>('SELECT * FROM bundles WHERE archived_at IS NULL ORDER BY sort_order ASC, created_at DESC');
   if (!rows.length) return [];
   const products = await dbQuery<any>(
-    `SELECT bp.bundle_id, bp.product_id, bp.sort_order, p.name, p.slug, p.price, p.image, p.archived_at, p.in_stock, p.stock_quantity, p.reserved_quantity
+    `SELECT bp.bundle_id, bp.product_id, bp.sort_order, p.name, p.slug, p.price, p.image, p.archived_at, p.in_stock, p.manual_stock_override, p.stock_quantity, p.reserved_quantity
      FROM bundle_products bp
      LEFT JOIN products p ON p.id = bp.product_id
      WHERE bp.bundle_id IN (${rows.map(() => '?').join(',')})
@@ -426,7 +437,8 @@ export const getAdminBundles = async () => {
       price: Number(product.price || 0),
       image: product.image || '',
       sortOrder: Number(product.sort_order || 0),
-      isValid: Boolean(product.name) && !product.archived_at && Number(product.price) > 0 && boolFromDb(product.in_stock),
+      isValid: Boolean(product.name) && !product.archived_at && Number(product.price) > 0
+        && Number(product.manual_stock_override) !== 0 && boolFromDb(product.in_stock),
     }]);
   }
   return rows.map((row: any) => mapBundleRow(row, grouped.get(Number(row.id)) || []));

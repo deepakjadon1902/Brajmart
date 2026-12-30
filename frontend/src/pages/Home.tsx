@@ -10,7 +10,6 @@ import SEO from '@/components/seo/SEO';
 import { DEFAULT_DESCRIPTION, DEFAULT_IMAGE, DEFAULT_TITLE, SITE_NAME, SITE_URL, breadcrumbSchema, getOrganizationSchema } from '@/lib/seo';
 import { useSettingsStore } from '@/store/settingsStore';
 import TrustBar from '@/components/sections/TrustBar';
-import PurposeDiscovery from '@/components/sections/PurposeDiscovery';
 import {
   BrajStory,
   BundledFavorites,
@@ -97,18 +96,12 @@ const Home = () => {
             <p className="-mt-4 mb-6 text-center text-sm text-muted-foreground"><Link to="/contact" className="font-semibold text-saffron underline underline-offset-2">Contact BrajMart support</Link></p>
           </div>
         )}
-          <section className="storefront-shell max-w-6xl py-5 sm:py-7" aria-labelledby="home-catalog-heading">
-            <div className="mx-auto max-w-3xl text-center">
-              <h2 id="home-catalog-heading" className="font-playfair text-xl font-bold text-foreground sm:text-2xl">
-                Shop devotional products for daily bhakti
-              </h2>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground sm:text-base">
-                BrajMart brings together prasadam, Tulsi malas, spiritual books, puja essentials, deity shringar, clothing and everyday products for devotees and households. Review each listing for its product details, options and availability.
-              </p>
-            </div>
+          <section className="storefront-shell max-w-6xl px-4 py-4 sm:py-5" aria-labelledby="home-catalog-heading">
+            <h2 id="home-catalog-heading" className="text-center font-playfair text-[1.35rem] font-bold leading-tight text-foreground sm:text-2xl">
+              Shop Devotional Products for Daily Bhakti
+            </h2>
           </section>
         <TrustBar />
-        <PurposeDiscovery categories={categories} />
 
         {brajmartSpecialCategory && (
           <DeferredMount minHeight={390}>

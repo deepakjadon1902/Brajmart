@@ -17,6 +17,8 @@ const mapRow = (row: any) => ({
   cta: row.cta || '',
   image: row.image_url || '',
   overlay: row.overlay || '',
+  displayMode: row.display_mode === 'image_only' ? 'image_only' : 'dynamic',
+  textTheme: row.text_theme === 'dark' ? 'dark' : 'light',
   sortOrder: Number(row.sort_order ?? 0),
   isActive: Boolean(row.is_active),
   createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
@@ -43,12 +45,12 @@ router.get('/', async (req, res) => {
 router.post('/', auth, adminOnly, async (req: AuthRequest, res) => {
   try {
     if (!isDbConnected()) return res.status(503).json({ message: 'Database unavailable' });
-    const { tag, title, subtitle, cta, image, overlay, sortOrder, isActive } = req.body || {};
+    const { tag, title, subtitle, cta, image, overlay, displayMode, textTheme, sortOrder, isActive } = req.body || {};
     if (!title || !image) return res.status(400).json({ message: 'Title and image are required' });
 
     const result: any = await dbExecute(
-      'INSERT INTO hero_slides (tag, title, subtitle, cta, image_url, overlay, sort_order, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [tag || '', title, subtitle || '', cta || '', image, overlay || '', sortOrder ?? 0, isActive === false ? 0 : 1]
+      'INSERT INTO hero_slides (tag, title, subtitle, cta, image_url, overlay, display_mode, text_theme, sort_order, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [tag || '', title, subtitle || '', cta || '', image, overlay || '', displayMode === 'image_only' ? 'image_only' : 'dynamic', textTheme === 'dark' ? 'dark' : 'light', sortOrder ?? 0, isActive === false ? 0 : 1]
     );
     const rows = await dbQuery<any>('SELECT * FROM hero_slides WHERE id = ? LIMIT 1', [result.insertId]);
     await insertAdminAuditLog(null, {
@@ -69,13 +71,13 @@ router.post('/', auth, adminOnly, async (req: AuthRequest, res) => {
 router.put('/:id', auth, adminOnly, async (req: AuthRequest, res) => {
   try {
     if (!isDbConnected()) return res.status(503).json({ message: 'Database unavailable' });
-    const { tag, title, subtitle, cta, image, overlay, sortOrder, isActive } = req.body || {};
+    const { tag, title, subtitle, cta, image, overlay, displayMode, textTheme, sortOrder, isActive } = req.body || {};
     const beforeRows = await dbQuery<any>('SELECT * FROM hero_slides WHERE id = ? LIMIT 1', [req.params.id]);
     const before = beforeRows[0];
     if (!before) return res.status(404).json({ message: 'Slide not found' });
     await dbExecute(
-      'UPDATE hero_slides SET tag = ?, title = ?, subtitle = ?, cta = ?, image_url = ?, overlay = ?, sort_order = ?, is_active = ?, updated_at = NOW() WHERE id = ?',
-      [tag || '', title || '', subtitle || '', cta || '', image || '', overlay || '', sortOrder ?? 0, isActive === false ? 0 : 1, req.params.id]
+      'UPDATE hero_slides SET tag = ?, title = ?, subtitle = ?, cta = ?, image_url = ?, overlay = ?, display_mode = ?, text_theme = ?, sort_order = ?, is_active = ?, updated_at = NOW() WHERE id = ?',
+      [tag || '', title || '', subtitle || '', cta || '', image || '', overlay || '', displayMode === 'image_only' ? 'image_only' : 'dynamic', textTheme === 'dark' ? 'dark' : 'light', sortOrder ?? 0, isActive === false ? 0 : 1, req.params.id]
     );
     const rows = await dbQuery<any>('SELECT * FROM hero_slides WHERE id = ? LIMIT 1', [req.params.id]);
     if (!rows[0]) return res.status(404).json({ message: 'Slide not found' });

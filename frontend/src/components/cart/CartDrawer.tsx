@@ -20,6 +20,10 @@ const CartDrawer = () => {
   const subtotal = totalPrice();
   const threshold = Number(settings.freeShippingThreshold) > 0 ? Number(settings.freeShippingThreshold) : 299;
   const lastAdded = items.find((item) => item.product.id === lastAddedProductId);
+  const hasUnavailableItems = items.some((item) => {
+    const currentProduct = products.find((product) => String(product.id) === String(item.product.id).split('::')[0]);
+    return !isProductPurchasable(currentProduct || item.product);
+  });
   const cartIds = useMemo(() => new Set(items.map((item) => String(item.product.id).split('::')[0])), [items]);
   const [serverRecommendations, setServerRecommendations] = useState<RecommendationItem[]>([]);
   const recommendationItem = useMemo(() => {
@@ -109,11 +113,11 @@ const CartDrawer = () => {
                           </button>
                         </div>
                         <div className="mt-2 inline-flex items-center rounded-md border border-border bg-background">
-                          <button type="button" onClick={() => updateQuantity(item, item.quantity - 1)} className="flex h-8 w-8 items-center justify-center" aria-label="Decrease quantity">
+                          <button type="button" disabled={!isProductPurchasable(products.find((product) => String(product.id) === String(item.product.id).split('::')[0]) || item.product)} onClick={() => updateQuantity(item, item.quantity - 1)} className="flex h-8 w-8 items-center justify-center disabled:cursor-not-allowed disabled:opacity-40" aria-label="Decrease quantity">
                             <Minus size={13} />
                           </button>
                           <span className="min-w-8 text-center text-xs font-bold">{item.quantity}</span>
-                          <button type="button" onClick={() => updateQuantity(item, item.quantity + 1)} className="flex h-8 w-8 items-center justify-center" aria-label="Increase quantity">
+                          <button type="button" disabled={!isProductPurchasable(products.find((product) => String(product.id) === String(item.product.id).split('::')[0]) || item.product)} onClick={() => updateQuantity(item, item.quantity + 1)} className="flex h-8 w-8 items-center justify-center disabled:cursor-not-allowed disabled:opacity-40" aria-label="Increase quantity">
                             <Plus size={13} />
                           </button>
                         </div>
@@ -156,9 +160,15 @@ const CartDrawer = () => {
                 <Link to="/cart" onClick={closeDrawer} className="flex min-h-11 items-center justify-center rounded-lg border border-maroon px-3 text-sm font-bold text-maroon">
                   View Cart
                 </Link>
-                <Link to="/checkout" onClick={closeDrawer} className="flex min-h-11 items-center justify-center rounded-lg bg-saffron px-3 text-sm font-bold text-white">
-                  Checkout
-                </Link>
+                {hasUnavailableItems ? (
+                  <Link to="/cart" onClick={closeDrawer} className="flex min-h-11 items-center justify-center rounded-lg bg-muted px-3 text-center text-xs font-bold text-muted-foreground">
+                    Review unavailable items
+                  </Link>
+                ) : (
+                  <Link to="/checkout" onClick={closeDrawer} className="flex min-h-11 items-center justify-center rounded-lg bg-saffron px-3 text-sm font-bold text-white">
+                    Checkout
+                  </Link>
+                )}
               </div>
             </div>
           </motion.aside>

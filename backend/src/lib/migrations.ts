@@ -7,6 +7,14 @@ import { isConfirmedLocalMigrationDatabaseIdentity, isLocalMigrationCliInvocatio
 
 const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
 
+const tableExists = async (table: string) => {
+  const rows = await dbQuery<any>(
+    'SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ? LIMIT 1',
+    [table]
+  );
+  return Boolean(rows.length);
+};
+
 const columnExists = async (table: string, column: string) => {
   const rows = await dbQuery<any>(
     `SELECT 1 FROM information_schema.columns
@@ -165,6 +173,46 @@ const ensurePhaseZeroCommerceSchema = async () => {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
 
+  await setMigrationDone(MIGRATION_KEY);
+};
+
+const ensureGlobalInventoryAvailabilitySchema = async () => {
+  const MIGRATION_KEY = '2026-12-30_global_inventory_availability_v1';
+  if (await isMigrationDone(MIGRATION_KEY)) return;
+
+  const columns = [
+    ['manual_stock_override', 'TINYINT(1) NULL AFTER in_stock'],
+    ['inventory_updated_at', 'DATETIME NULL AFTER manual_stock_override'],
+    ['inventory_updated_by', 'VARCHAR(120) NULL AFTER inventory_updated_at'],
+  ] as const;
+  for (const [column, definition] of columns) {
+    if (!(await columnExists('products', column))) {
+      await dbExecute(`ALTER TABLE products ADD COLUMN ${column}`);
+    }
+  }
+
+  // Keep any legacy admin-disabled state intact while making all future stock
+  // changes derive from one nullable manual restriction.
+  await dbExecute(
+    'UPDATE products SET manual_stock_override = CASE WHEN in_stock = 0 THEN 0 ELSE NULL END, inventory_updated_at = COALESCE(inventory_updated_at, updated_at) WHERE manual_stock_override IS NULL'
+  );
+  if (!(await indexExists('products', 'idx_products_inventory_availability'))) {
+    await dbExecute('CREATE INDEX idx_products_inventory_availability ON products (manual_stock_override, stock_quantity, reserved_quantity)');
+  }
+  await setMigrationDone(MIGRATION_KEY);
+};
+
+const ensureHeroBannerSchema = async () => {
+  const MIGRATION_KEY = '2026-12-30_hero_banner_display_modes_v1';
+  if (await isMigrationDone(MIGRATION_KEY)) return;
+  if (await tableExists('hero_slides')) {
+    if (!(await columnExists('hero_slides', 'display_mode'))) {
+      await dbExecute("ALTER TABLE hero_slides ADD COLUMN display_mode ENUM('dynamic','image_only') NOT NULL DEFAULT 'dynamic' AFTER overlay");
+    }
+    if (!(await columnExists('hero_slides', 'text_theme'))) {
+      await dbExecute("ALTER TABLE hero_slides ADD COLUMN text_theme ENUM('light','dark') NOT NULL DEFAULT 'light' AFTER display_mode");
+    }
+  }
   await setMigrationDone(MIGRATION_KEY);
 };
 
@@ -614,6 +662,8 @@ const runMigrationBody = async () => {
   await ensureCouponSchema();
   await ensureEmailFollowupSchema();
   await ensurePhaseZeroCommerceSchema();
+  await ensureGlobalInventoryAvailabilitySchema();
+  await ensureHeroBannerSchema();
   await ensureDeliveryCodColumns();
   await ensurePurposeCollectionsSchema();
   await ensureFreeShippingThresholdDefault();

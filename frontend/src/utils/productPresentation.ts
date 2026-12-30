@@ -11,12 +11,16 @@ export const getAvailableQuantity = (product: Product): number | null => {
 export const isProductPurchasable = (product: Product) => {
   const price = Number(product.price || 0);
   if (!Number.isFinite(price) || price <= 0) return false;
+  // inStock is the canonical backend availability result. Check it before
+  // quantities so an admin manual out-of-stock restriction cannot be bypassed
+  // by a positive physical quantity.
+  if (product.inStock === false || product.manualOutOfStock === true) return false;
   const stockQuantity = product.stockQuantity === null || product.stockQuantity === undefined ? null : Number(product.stockQuantity);
   const reservedQuantity = Number(product.reservedQuantity || 0);
   if (stockQuantity !== null && (!Number.isFinite(stockQuantity) || !Number.isFinite(reservedQuantity) || stockQuantity < 0 || reservedQuantity < 0 || reservedQuantity > stockQuantity)) return false;
   const available = getAvailableQuantity(product);
   if (available !== null) return available > 0;
-  return product.inStock !== false;
+  return true;
 };
 
 export const getValidMrp = (product: Product) => {

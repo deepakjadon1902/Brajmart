@@ -6,6 +6,7 @@ import { cancelCartRemindersForOrder } from './cartFollowups';
 import { capturePurchaseOrderContext, sendVerifiedPurchaseForOrder } from './purchaseTracking';
 import { verifyCapturedRazorpayPayment } from './razorpayVerification';
 import { sendPaymentOutcomeNotices } from './paymentNotices';
+import { publishCatalogUpdate } from './catalogEvents';
 
 const queueVerifiedPurchaseTracking = (
   orderId: string | number,
@@ -154,9 +155,11 @@ export const updateOrderForPayment = async (params: {
   const orderItems = parseJson(orderRow.items, []);
   if (params.status === 'paid') {
     await withDbTransaction((connection) => convertReservationToSale(connection, Number(statusRow.order_id), orderItems));
+    publishCatalogUpdate();
     await markCheckoutSessionStatus(params.token, 'paid').catch(() => {});
   } else {
     await withDbTransaction((connection) => releaseInventoryForOrder(connection, Number(statusRow.order_id), orderItems));
+    publishCatalogUpdate();
     await markCheckoutSessionStatus(params.token, 'failed').catch(() => {});
   }
 

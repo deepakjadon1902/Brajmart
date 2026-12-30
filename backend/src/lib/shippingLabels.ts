@@ -4,6 +4,7 @@ import { parseJson } from './dbHelpers';
 import { convertReservationToSale } from './inventory';
 import { sendShippingUpdate } from './email';
 import { merchantOrderWhereSql } from './orderVisibility';
+import { publishCatalogUpdate } from './catalogEvents';
 
 type ShippingLabelStatus = 'Pending' | 'Shipped' | 'Delivered' | 'RTO';
 
@@ -457,7 +458,10 @@ const syncMappedLabel = async (mapping: any, forceRefresh = true) => {
 
       if (applyStatus && nextStatus === 'delivered') {
         const orderItems = parseJson(order.items, []);
-        await withDbTransaction((connection) => convertReservationToSale(connection, Number(order.id), orderItems)).catch(() => {});
+        try {
+          await withDbTransaction((connection) => convertReservationToSale(connection, Number(order.id), orderItems));
+          publishCatalogUpdate();
+        } catch { /* preserve the existing shipping sync response path */ }
       }
       if (applyStatus && order.customer_email) {
         sendShippingUpdate(order.customer_email, {

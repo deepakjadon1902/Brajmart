@@ -23,6 +23,12 @@ export interface Product {
   showOnHome?: boolean;
   homePosition?: number | null;
   inStock: boolean;
+  /** Canonical backend result; true only when no admin restriction and sellable stock exists. */
+  manualOutOfStock?: boolean;
+  availabilityStatus?: 'in_stock' | 'out_of_stock' | 'unmanaged' | 'invalid';
+  availableQuantity?: number | null;
+  inventoryUpdatedAt?: string;
+  inventoryUpdatedBy?: string;
   codEnabled?: boolean | null;
   categoryCodEnabled?: boolean;
   stockQuantity?: number | null;

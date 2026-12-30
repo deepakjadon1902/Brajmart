@@ -6,8 +6,9 @@ import { buildProductAuditReport } from '../lib/productDataQuality';
 import { actorFromRequest, insertAdminAuditLog } from '../lib/adminAudit';
 import { approvedReviewAggregateSql } from '../lib/reviewAggregates';
 import { normalizeHomePlacement, lockHomeCategories, claimHomePosition } from '../lib/productHomePlacement';
-import { publishCatalogUpdate, streamCatalogUpdates } from '../lib/catalogEvents';
+import { getCatalogRevision, publishCatalogUpdate, streamCatalogUpdates } from '../lib/catalogEvents';
 import { normalizeProductTaxFields, productTaxFromRow } from '../lib/productTax';
+import { effectiveInStockSql, resolveInventoryAvailability } from '../lib/inventoryAvailability';
 
 const router = Router();
 
@@ -127,7 +128,7 @@ const sanitizeVariantPricing = (input: any) => {
 
 const LIST_CACHE_TTL_MS = 60_000;
 const LIST_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
-let listCache: { at: number; view: 'list' | 'detail'; data: any[] } | null = null;
+let listCache: { at: number; revision: number; view: 'list' | 'detail'; data: any[] } | null = null;
 const clearListCache = () => {
   listCache = null;
   publishCatalogUpdate();
@@ -171,6 +172,20 @@ const variantSchemaErrorMessage = (missing: Record<string, boolean>) => {
   return `Database schema missing product variant columns: ${missingCols.join(', ')}. Run backend/sql/migrate_products_all_variants.sql (safe migration section) and restart the backend.`;
 };
 
+const mapInventoryFields = (row: any) => {
+  const availability = resolveInventoryAvailability(row);
+  return {
+    inStock: availability.isPurchasable,
+    manualOutOfStock: availability.manuallyOutOfStock,
+    availabilityStatus: availability.status.toLowerCase(),
+    availableQuantity: availability.sellableQuantity,
+    stockQuantity: availability.physicalQuantity,
+    reservedQuantity: availability.reservedQuantity,
+    inventoryUpdatedAt: toIsoString(row.inventory_updated_at),
+    inventoryUpdatedBy: row.inventory_updated_by ?? '',
+  };
+};
+
 export const mapProductRow = (row: any) => ({
   ...productTaxFromRow(row),
   id: String(row.id),
@@ -196,11 +211,9 @@ export const mapProductRow = (row: any) => ({
   tags: parseJson(row.tags, []),
   showOnHome: boolFromDb(row.show_on_home),
   homePosition: row.home_position == null ? null : Number(row.home_position),
-  inStock: boolFromDb(row.in_stock),
+  ...mapInventoryFields(row),
   codEnabled: row.cod_enabled === undefined || row.cod_enabled === null ? null : boolFromDb(row.cod_enabled),
   categoryCodEnabled: row.category_cod_enabled === undefined || row.category_cod_enabled === null ? undefined : boolFromDb(row.category_cod_enabled),
-  stockQuantity: row.stock_quantity === undefined || row.stock_quantity === null ? null : Number(row.stock_quantity),
-  reservedQuantity: row.reserved_quantity === undefined || row.reserved_quantity === null ? 0 : Number(row.reserved_quantity),
   lowStockThreshold: row.low_stock_threshold === undefined || row.low_stock_threshold === null ? 3 : Number(row.low_stock_threshold),
   sku: row.sku ?? '',
   soldCount: Number(row.sold_count ?? 0),
@@ -243,11 +256,9 @@ export const mapProductListRow = (row: any) => ({
   tags: parseJson(row.tags, []),
   showOnHome: boolFromDb(row.show_on_home),
   homePosition: row.home_position == null ? null : Number(row.home_position),
-  inStock: boolFromDb(row.in_stock),
+  ...mapInventoryFields(row),
   codEnabled: row.cod_enabled === undefined || row.cod_enabled === null ? null : boolFromDb(row.cod_enabled),
   categoryCodEnabled: row.category_cod_enabled === undefined || row.category_cod_enabled === null ? undefined : boolFromDb(row.category_cod_enabled),
-  stockQuantity: row.stock_quantity === undefined || row.stock_quantity === null ? null : Number(row.stock_quantity),
-  reservedQuantity: row.reserved_quantity === undefined || row.reserved_quantity === null ? 0 : Number(row.reserved_quantity),
   sku: row.sku ?? '',
   soldCount: Number(row.sold_count ?? 0),
   description: row.description ?? '',
@@ -287,7 +298,7 @@ const buildUpdate = (data: any) => {
   if (data.tags !== undefined) set('tags', JSON.stringify(data.tags || []));
   if (data.showOnHome !== undefined || data.show_on_home !== undefined) set('show_on_home', (data.showOnHome ?? data.show_on_home) ? 1 : 0);
   if (data.homePosition !== undefined) set('home_position', data.homePosition);
-  if (data.inStock !== undefined) set('in_stock', data.inStock ? 1 : 0);
+  if (data.inStock !== undefined) set('manual_stock_override', data.inStock ? null : 0);
   if (data.codEnabled !== undefined) {
     if (data.codEnabled === null || data.codEnabled === '') set('cod_enabled', null);
     else set('cod_enabled', data.codEnabled ? 1 : 0);
@@ -337,14 +348,15 @@ router.get('/', async (req, res) => {
     const fresh = req.query.fresh === '1';
     const view = ['detail', 'full', 'admin'].includes(String(req.query.view || '')) ? 'detail' : 'list';
     res.setHeader('Cache-Control', fresh ? 'no-store, max-age=0' : LIST_CACHE_CONTROL);
-    if (!fresh && listCache && listCache.view === view && (Date.now() - listCache.at) < LIST_CACHE_TTL_MS) {
+    if (!fresh && listCache && listCache.revision === getCatalogRevision() && listCache.view === view && (Date.now() - listCache.at) < LIST_CACHE_TTL_MS) {
       return res.json(listCache.data);
     }
     const productProjection = view === 'detail'
       ? 'p.*'
       : `p.id, p.name, p.slug, p.price, p.original_price, p.image, p.images,
          p.category_id, p.subcategory_id, p.rating, p.review_count, p.badge, p.tags,
-         p.show_on_home, p.home_position, p.in_stock, p.cod_enabled, p.stock_quantity, p.reserved_quantity, p.sku, p.sold_count,
+         p.show_on_home, p.home_position, p.in_stock, p.manual_stock_override, p.inventory_updated_at, p.inventory_updated_by,
+         p.cod_enabled, p.stock_quantity, p.reserved_quantity, p.sku, p.sold_count,
          p.description, p.created_at, p.updated_at`;
     const rows = await dbQuery<any>(
       `SELECT ${productProjection}, c.name AS category_name, c.cod_enabled AS category_cod_enabled, s.name AS subcategory_name, ra.real_rating, ra.real_review_count
@@ -356,7 +368,7 @@ router.get('/', async (req, res) => {
        ORDER BY p.created_at DESC`
     );
     const data = rows.map(view === 'detail' ? mapProductRow : mapProductListRow);
-    listCache = { at: Date.now(), view, data };
+    listCache = { at: Date.now(), revision: getCatalogRevision(), view, data };
     res.json(data);
   } catch (err: any) {
     res.status(500).json({ message: err.message });
@@ -495,7 +507,7 @@ router.post('/', auth, adminOnly, async (req, res) => {
     }
 
     const insertWithVariants = async (execute: typeof dbExecute) => execute(
-      'INSERT INTO products (`name`, `slug`, `sku`, `price`, `original_price`, `image`, `images`, `category`, `category_id`, `subcategory_id`, `rating`, `review_count`, `badge`, `tags`, `show_on_home`, `in_stock`, `stock_quantity`, `low_stock_threshold`, `cod_enabled`, `sold_count`, `description`, `meta_title`, `meta_description`, `sizes`, `size_pricing`, `piece_pricing`, `attributes`, `variant_pricing`, `color_variants`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO products (`name`, `slug`, `sku`, `price`, `original_price`, `image`, `images`, `category`, `category_id`, `subcategory_id`, `rating`, `review_count`, `badge`, `tags`, `show_on_home`, `in_stock`, `manual_stock_override`, `stock_quantity`, `low_stock_threshold`, `cod_enabled`, `sold_count`, `description`, `meta_title`, `meta_description`, `sizes`, `size_pricing`, `piece_pricing`, `attributes`, `variant_pricing`, `color_variants`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         data.name,
         data.slug,
@@ -513,6 +525,7 @@ router.post('/', auth, adminOnly, async (req, res) => {
         JSON.stringify(data.tags || []),
         data.showOnHome ? 1 : 0,
         data.inStock === undefined ? 1 : data.inStock ? 1 : 0,
+        data.inStock === false ? 0 : null,
         data.stockQuantity === undefined ? null : data.stockQuantity,
         data.lowStockThreshold === undefined ? 3 : data.lowStockThreshold,
         data.codEnabled === undefined || data.codEnabled === null || data.codEnabled === '' ? null : data.codEnabled ? 1 : 0,
@@ -530,7 +543,7 @@ router.post('/', auth, adminOnly, async (req, res) => {
     );
 
     const insertWithoutVariants = async (execute: typeof dbExecute) => execute(
-      'INSERT INTO products (`name`, `slug`, `sku`, `price`, `original_price`, `image`, `images`, `category`, `category_id`, `subcategory_id`, `rating`, `review_count`, `badge`, `tags`, `show_on_home`, `in_stock`, `stock_quantity`, `low_stock_threshold`, `cod_enabled`, `sold_count`, `description`, `meta_title`, `meta_description`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO products (`name`, `slug`, `sku`, `price`, `original_price`, `image`, `images`, `category`, `category_id`, `subcategory_id`, `rating`, `review_count`, `badge`, `tags`, `show_on_home`, `in_stock`, `manual_stock_override`, `stock_quantity`, `low_stock_threshold`, `cod_enabled`, `sold_count`, `description`, `meta_title`, `meta_description`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         data.name,
         data.slug,
@@ -548,6 +561,7 @@ router.post('/', auth, adminOnly, async (req, res) => {
         JSON.stringify(data.tags || []),
         data.showOnHome ? 1 : 0,
         data.inStock === undefined ? 1 : data.inStock ? 1 : 0,
+        data.inStock === false ? 0 : null,
         data.stockQuantity === undefined ? null : data.stockQuantity,
         data.lowStockThreshold === undefined ? 3 : data.lowStockThreshold,
         data.codEnabled === undefined || data.codEnabled === null || data.codEnabled === '' ? null : data.codEnabled ? 1 : 0,
@@ -588,6 +602,11 @@ router.post('/', auth, adminOnly, async (req, res) => {
       replacedHomeProductIds = await claimHomePosition(connection, data, categoryIdToSave);
       const execute: typeof dbExecute = async (sql, params = []) => (await connection.execute(sql, params))[0];
       const created = await insertProduct(execute);
+      const actor = actorFromRequest(req as AuthRequest);
+      await execute(
+        `UPDATE products SET in_stock = ${effectiveInStockSql}, inventory_updated_at = NOW(), inventory_updated_by = ? WHERE id = ?`,
+        [actor.adminEmail || actor.adminId || 'admin', created.insertId]
+      );
       const taxUpdate = buildUpdate({ hsnCode: data.hsnCode, unit: data.unit, gstRate: data.gstRate });
       if (taxUpdate) await execute(`UPDATE products SET ${taxUpdate.sql} WHERE id = ?`, [...taxUpdate.values, created.insertId]);
       await execute('UPDATE products SET home_position = ? WHERE id = ?', [data.homePosition ?? null, created.insertId]);
@@ -740,6 +759,13 @@ router.put('/:id', auth, adminOnly, async (req, res) => {
         replacedHomeProductIds = await claimHomePosition(connection, data, targetCategoryId, String(req.params.id), beforeProduct);
         const update = buildUpdate(data)!;
         await connection.execute(`UPDATE products SET ${update.sql} WHERE id = ?`, [...update.values, req.params.id]);
+        if (data.inStock !== undefined || data.stockQuantity !== undefined || data.reservedQuantity !== undefined) {
+          const actor = actorFromRequest(req as AuthRequest);
+          await connection.execute(
+            `UPDATE products SET in_stock = ${effectiveInStockSql}, inventory_updated_at = NOW(), inventory_updated_by = ? WHERE id = ?`,
+            [actor.adminEmail || actor.adminId || 'admin', req.params.id]
+          );
+        }
       });
     };
     try {
@@ -827,8 +853,8 @@ router.delete('/:id', auth, adminOnly, async (req: AuthRequest, res) => {
       if (!before) throw new Error('Product not found');
       if (!before.archived_at) {
         await connection.execute(
-          'UPDATE products SET archived_at = NOW(), archived_by = ?, archive_reason = ?, in_stock = 0, home_position = NULL, show_on_home = 0, updated_at = NOW() WHERE id = ?',
-          [actor.adminEmail || actor.adminId || 'admin', reason, req.params.id]
+          'UPDATE products SET archived_at = NOW(), archived_by = ?, archive_reason = ?, manual_stock_override = 0, in_stock = 0, inventory_updated_at = NOW(), inventory_updated_by = ?, home_position = NULL, show_on_home = 0, updated_at = NOW() WHERE id = ?',
+          [actor.adminEmail || actor.adminId || 'admin', reason, actor.adminEmail || actor.adminId || 'admin', req.params.id]
         );
       }
       const [afterRows] = await connection.execute('SELECT * FROM products WHERE id = ? LIMIT 1', [req.params.id]);
@@ -879,7 +905,10 @@ router.post('/:id/restore', auth, adminOnly, async (req: AuthRequest, res) => {
         throw new Error('Cannot restore product until inventory quantities are valid.');
       }
       await connection.execute(
-        'UPDATE products SET archived_at = NULL, archived_by = NULL, archive_reason = NULL, in_stock = IF(stock_quantity IS NULL OR stock_quantity - reserved_quantity > 0, 1, 0), updated_at = NOW() WHERE id = ?',
+        `UPDATE products
+         SET archived_at = NULL, archived_by = NULL, archive_reason = NULL,
+             in_stock = ${effectiveInStockSql}, inventory_updated_at = NOW(), updated_at = NOW()
+         WHERE id = ?`,
         [req.params.id]
       );
       const [afterRows] = await connection.execute('SELECT * FROM products WHERE id = ? LIMIT 1', [req.params.id]);

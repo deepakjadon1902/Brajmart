@@ -9,6 +9,8 @@ export type HeroSlide = {
   cta?: string;
   image?: string;
   overlay?: string;
+  displayMode?: 'dynamic' | 'image_only';
+  textTheme?: 'light' | 'dark';
   sortOrder?: number;
   isActive?: boolean;
 };

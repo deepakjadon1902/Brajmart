@@ -267,6 +267,9 @@ export type InventoryProduct = {
   category: string;
   image: string;
   inStock: boolean;
+  manualOutOfStock?: boolean;
+  availabilityReason?: string;
+  inventoryUpdatedBy?: string;
   stockQuantity: number | null;
   reservedQuantity: number;
   availableQuantity: number | null;

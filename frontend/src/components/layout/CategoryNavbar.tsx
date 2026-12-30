@@ -109,7 +109,7 @@ const CategoryNavbar = () => {
   };
 
   return (
-    <div className="sticky top-16 z-[70] md:top-[68px]" ref={rootRef}>
+    <div className="sticky top-16 z-[70] hidden md:block md:top-[68px]" ref={rootRef}>
       <section className={`relative overflow-visible border-b border-border bg-card transition-shadow duration-300 ${isMobileCompact ? 'shadow-md' : 'shadow-sm'}`}>
         <div className="container mx-auto px-3 md:px-4">
           <div className={`scrollbar-hide transition-all duration-300 md:flex md:h-12 md:flex-nowrap md:justify-between md:gap-1 md:overflow-x-auto md:py-0 ${

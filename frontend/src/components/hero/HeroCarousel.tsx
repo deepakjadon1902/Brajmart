@@ -72,6 +72,11 @@ const HeroCarousel = () => {
     () => displaySlides[selectedIndex] || displaySlides[0] || fallbackSlide,
     [displaySlides, fallbackSlide, selectedIndex]
   );
+  const imageOnly = visibleSlide.displayMode === 'image_only';
+  const darkText = visibleSlide.textTheme === 'dark';
+  const heroOverlayClass = darkText
+    ? 'bg-gradient-to-r from-white/78 via-white/30 to-transparent'
+    : 'bg-gradient-to-r from-black/70 via-black/28 to-transparent';
   const canNavigateSlides = displaySlides.length > 1;
   const goToPreviousSlide = () => {
     if (!canNavigateSlides) return;
@@ -98,86 +103,90 @@ const HeroCarousel = () => {
     <section className="relative bg-background">
       <div className="relative w-full">
         <div className="relative overflow-hidden bg-brand-raised">
-          <div className={`relative h-[clamp(140px,41vw,178px)] w-full sm:aspect-[480/133] sm:h-auto sm:min-h-[320px] md:min-h-[320px] xl:min-h-0 ${visibleSlide?.image ? '' : 'hidden sm:block'}`}>
+          <div className={`relative aspect-[20/7] w-full sm:aspect-[480/133] sm:h-auto sm:min-h-[320px] md:min-h-[320px] xl:min-h-0 ${visibleSlide?.image ? '' : 'hidden sm:block'}`}>
             {visibleSlide?.image ? (
-              <picture>
-                <source
-                  media="(max-width: 639px)"
-                  srcSet={toResponsiveImageSrcSet(visibleSlide.image, {
-                    widths: mobileHeroWidths,
-                    width: 840,
-                    height: 294,
-                    quality: 70,
-                    fit: 'contain',
-                  })}
-                  sizes={mobileHeroSizes}
-                />
-                <img
-                  src={toResponsiveImageUrl(visibleSlide.image, { width: 960, height: 336, quality: 74, fit: 'cover' })}
-                  srcSet={toResponsiveImageSrcSet(visibleSlide.image, {
-                    widths: desktopHeroWidths,
-                    width: 1600,
-                    height: 560,
-                    quality: 74,
-                    fit: 'cover',
-                  })}
-                  alt={visibleSlide.title}
-                  loading="eager"
-                  decoding="async"
-                  {...({ fetchpriority: 'high' } as Record<string, string>)}
-                  width={1600}
-                  height={560}
-                  sizes={desktopHeroSizes}
-                  className="absolute inset-0 h-full w-full object-contain object-center sm:object-cover"
-                  onError={() => {
-                    if (visibleSlide.id === fallbackSlide.id) return;
-                    setFailedSlideIds((current) => {
-                      const next = new Set(current);
-                      next.add(visibleSlide.id);
-                      return next;
-                    });
-                  }}
-                />
-              </picture>
+              <Link to="/products" className="absolute inset-0 block" aria-label={visibleSlide.title || 'Explore BrajMart products'}>
+                <picture>
+                  <source
+                    media="(max-width: 639px)"
+                    srcSet={toResponsiveImageSrcSet(visibleSlide.image, {
+                      widths: mobileHeroWidths,
+                      width: 840,
+                      height: 294,
+                      quality: 70,
+                      fit: 'contain',
+                    })}
+                    sizes={mobileHeroSizes}
+                  />
+                  <img
+                    src={toResponsiveImageUrl(visibleSlide.image, { width: 960, height: 336, quality: 74, fit: 'cover' })}
+                    srcSet={toResponsiveImageSrcSet(visibleSlide.image, {
+                      widths: desktopHeroWidths,
+                      width: 1600,
+                      height: 560,
+                      quality: 74,
+                      fit: 'cover',
+                    })}
+                    alt={visibleSlide.title}
+                    loading="eager"
+                    decoding="async"
+                    {...({ fetchpriority: 'high' } as Record<string, string>)}
+                    width={1600}
+                    height={560}
+                    sizes={desktopHeroSizes}
+                    className="absolute inset-0 h-full w-full object-contain object-center sm:object-cover"
+                    onError={() => {
+                      if (visibleSlide.id === fallbackSlide.id) return;
+                      setFailedSlideIds((current) => {
+                        const next = new Set(current);
+                        next.add(visibleSlide.id);
+                        return next;
+                      });
+                    }}
+                  />
+                </picture>
+              </Link>
             ) : (
               <div className="absolute inset-0 bg-brand-soft" aria-hidden="true" />
             )}
 
-            <div className="absolute inset-0 bg-gradient-to-r from-black/62 via-black/22 to-transparent md:from-black/48" aria-hidden="true" />
+            {!imageOnly && <div className={`absolute inset-0 hidden sm:block ${heroOverlayClass}`} aria-hidden="true" />}
 
           </div>
 
-          <div className="relative bg-card px-4 py-4 text-center sm:absolute sm:inset-x-0 sm:bottom-0 sm:flex sm:items-end sm:justify-start sm:bg-transparent sm:px-7 sm:pb-9 sm:pt-8 md:px-14 md:pb-10 lg:px-20">
-            <div className="mx-auto max-w-xl text-foreground sm:mx-0 sm:max-w-sm sm:text-white sm:drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] md:max-w-[34rem]">
+          {!imageOnly && (
+          <div className="relative hidden bg-card px-4 py-4 text-center sm:absolute sm:inset-x-0 sm:bottom-0 sm:flex sm:items-end sm:justify-start sm:bg-transparent sm:px-7 sm:pb-9 sm:pt-8 md:px-14 md:pb-10 lg:px-20">
+            <div className={`mx-auto max-w-xl text-foreground sm:mx-0 sm:max-w-sm sm:rounded-2xl sm:p-5 ${darkText ? 'sm:bg-white/78 sm:text-maroon' : 'sm:bg-black/58 sm:text-white'} md:max-w-[34rem]`}>
               {visibleSlide.tag && (
-                <span className="block text-[0.58rem] font-bold uppercase tracking-[0.16em] text-saffron sm:text-gold-light sm:text-[0.68rem] md:text-xs">
+                <span className={`block text-[0.58rem] font-bold uppercase tracking-[0.16em] ${darkText ? 'text-maroon' : 'text-saffron sm:text-gold-light'} sm:text-[0.68rem] md:text-xs`}>
                   {visibleSlide.tag}
                 </span>
               )}
-              <h1 className="mt-1 font-playfair text-2xl font-bold leading-[1.08] text-maroon sm:mt-2 sm:text-4xl sm:leading-[1.04] sm:text-white md:text-5xl">
+              <h1 className={`mt-1 font-playfair text-2xl font-bold leading-[1.08] text-maroon sm:mt-2 sm:text-4xl sm:leading-[1.04] ${darkText ? 'sm:text-maroon' : 'sm:text-white'} md:text-5xl`}>
                 {visibleSlide.title}
               </h1>
               {visibleSlide.subtitle && (
-                <p className="mx-auto mt-2 max-w-xl text-sm font-medium leading-5 text-muted-foreground sm:mx-0 sm:mt-3 sm:line-clamp-3 sm:leading-6 sm:text-white/88 sm:text-base md:text-lg">
+                <p className={`mx-auto mt-2 max-w-xl text-sm font-medium leading-5 text-muted-foreground sm:mx-0 sm:mt-3 sm:line-clamp-3 sm:leading-6 sm:text-base md:text-lg ${darkText ? 'sm:text-[#29221D]' : 'sm:text-white'}`}>
                   {visibleSlide.subtitle}
                 </p>
               )}
               <div className="mt-3 flex flex-wrap justify-center gap-2 sm:mt-4 sm:justify-start sm:gap-3">
                 <Link
                   to="/products"
-                  className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-saffron px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-maroon sm:w-auto sm:px-5 sm:py-3 sm:text-sm premium-focus"
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-[#B45309] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-maroon sm:w-auto sm:px-5 sm:py-3 sm:text-sm premium-focus"
                 >
                   {visibleSlide.cta || 'Explore Divine Collection'}
                 </Link>
                 <Link
                   to="/products?tag=bestseller"
-                  className="hidden min-h-11 items-center justify-center rounded-lg border border-white/40 bg-white/10 px-4 py-2.5 text-xs font-bold text-white backdrop-blur transition hover:bg-white/18 sm:inline-flex sm:px-5 sm:py-3 sm:text-sm premium-focus"
+                  className={`hidden min-h-11 items-center justify-center rounded-lg border px-4 py-2.5 text-xs font-bold transition sm:inline-flex sm:px-5 sm:py-3 sm:text-sm premium-focus ${darkText ? 'border-maroon bg-maroon text-white hover:bg-[#B45309]' : 'border-white bg-white text-maroon hover:bg-white'}`}
                 >
                   Shop Featured Products
                 </Link>
               </div>
             </div>
           </div>
+          )}
 
           {canNavigateSlides && (
             <>

@@ -10,6 +10,7 @@ import { upsertUserDefaultAddress } from './userAddress';
 import { resolveCodHandleFee } from './cod';
 import { validateCheckoutOrderContact } from './checkoutValidation';
 import { reserveInventoryForOrder } from './inventory';
+import { publishCatalogUpdate } from './catalogEvents';
 
 type Checkout = {
   token: string;
@@ -174,6 +175,7 @@ export const createOnlineCheckout = (gateway: CheckoutGateway) => async (req: Au
       return { orderId, token, amount: orderAmount, expiresAt, alreadyPaid: false, created: true };
     });
     if (!saved) return res.status(409).json({ message: 'Checkout session changed. Please refresh your cart and try again.' });
+    if (saved.created) publishCatalogUpdate();
 
     if (saved.created) {
       const context = req.body?.metaContext;

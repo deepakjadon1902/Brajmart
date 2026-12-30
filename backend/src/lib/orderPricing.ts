@@ -4,6 +4,7 @@ import { boolFromDb } from './dbHelpers';
 import { allocatePaise, productTaxFromRow, ProductTax } from './productTax';
 import { resolveProductSelection } from './productSelection';
 import { getShippingFee } from './shippingFee';
+import { resolveInventoryAvailability } from './inventoryAvailability';
 
 export type RawOrderItem = {
   productId?: string | number;
@@ -257,7 +258,8 @@ export const priceAndValidateOrderItems = async (items: any[]) => {
     if (!selection.ok) return { ok: false as const, message: `${product.name}: ${selection.message}` };
     const price = selection.price;
 
-    const inStock = boolFromDb(product.in_stock);
+    const availability = resolveInventoryAvailability(product);
+    const inStock = availability.isPurchasable;
     if (!inStock) return { ok: false as const, message: `${product.name} is out of stock` };
     const requestedQuantity = (requestedByProduct.get(productId) || 0) + quantity;
     requestedByProduct.set(productId, requestedQuantity);

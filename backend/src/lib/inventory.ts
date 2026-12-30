@@ -1,5 +1,6 @@
 import { PoolConnection } from 'mysql2/promise';
 import { PricedOrderItem } from './orderPricing';
+import { effectiveInStockSql, resolveInventoryAvailability } from './inventoryAvailability';
 
 type InventoryRow = {
   id: number;
@@ -7,6 +8,8 @@ type InventoryRow = {
   stock_quantity: number | null;
   reserved_quantity: number | null;
   in_stock: number | boolean;
+  manual_stock_override?: number | boolean | null;
+  archived_at?: string | null;
 };
 
 const asInt = (value: unknown, fallback = 0) => {
@@ -33,7 +36,7 @@ const normalizeItems = (items: PricedOrderItem[]) => {
 
 const readInventoryForUpdate = async (connection: PoolConnection, productId: string) => {
   const [rows] = await connection.query(
-    'SELECT id, name, stock_quantity, reserved_quantity, in_stock FROM products WHERE id = ? FOR UPDATE',
+    'SELECT id, name, price, stock_quantity, reserved_quantity, in_stock, manual_stock_override, archived_at FROM products WHERE id = ? FOR UPDATE',
     [productId]
   );
   return (rows as InventoryRow[])[0] || null;
@@ -92,8 +95,15 @@ export const reserveInventoryForOrder = async (
   for (const item of normalizeItems(items)) {
     const row = await readInventoryForUpdate(connection, item.productId);
     if (!row) throw new Error(`Inventory not found for ${item.name}`);
-    if (row.stock_quantity === null || row.stock_quantity === undefined) continue;
+    // Reservation retries are idempotent. An administrator changing the
+    // storefront availability after a reservation must not invalidate that
+    // already-recorded reservation on a retry.
     if (await hasInventoryTransaction(connection, orderId, item.productId, 'RESERVE')) continue;
+    const availability = resolveInventoryAvailability(row);
+    if (!availability.isPurchasable) {
+      throw new Error(`${row.name} is out of stock`);
+    }
+    if (row.stock_quantity === null || row.stock_quantity === undefined) continue;
 
     const stock = asInt(row.stock_quantity, 0);
     const reserved = asInt(row.reserved_quantity, 0);
@@ -104,8 +114,10 @@ export const reserveInventoryForOrder = async (
 
     const nextReserved = reserved + item.quantity;
     await connection.execute(
-      'UPDATE products SET reserved_quantity = ?, in_stock = IF(stock_quantity - ? > 0, 1, 0), updated_at = NOW() WHERE id = ?',
-      [nextReserved, nextReserved, item.productId]
+      `UPDATE products
+       SET reserved_quantity = ?, in_stock = ${effectiveInStockSql}, inventory_updated_at = NOW(), updated_at = NOW()
+       WHERE id = ?`,
+      [nextReserved, item.productId]
     );
     await writeInventoryTransaction(connection, {
       productId: item.productId,
@@ -136,8 +148,10 @@ export const releaseInventoryForOrder = async (
     const reserved = asInt(row.reserved_quantity, 0);
     const nextReserved = Math.max(0, reserved - item.quantity);
     await connection.execute(
-      'UPDATE products SET reserved_quantity = ?, in_stock = IF(stock_quantity - ? > 0, 1, 0), updated_at = NOW() WHERE id = ?',
-      [nextReserved, nextReserved, item.productId]
+      `UPDATE products
+       SET reserved_quantity = ?, in_stock = ${effectiveInStockSql}, inventory_updated_at = NOW(), updated_at = NOW()
+       WHERE id = ?`,
+      [nextReserved, item.productId]
     );
     await writeInventoryTransaction(connection, {
       productId: item.productId,
@@ -172,8 +186,10 @@ export const convertReservationToSale = async (
     const nextStock = stock - item.quantity;
     const nextReserved = Math.max(0, reserved - item.quantity);
     await connection.execute(
-      'UPDATE products SET stock_quantity = ?, reserved_quantity = ?, in_stock = IF(? - ? > 0, 1, 0), sold_count = sold_count + ?, updated_at = NOW() WHERE id = ?',
-      [nextStock, nextReserved, nextStock, nextReserved, item.quantity, item.productId]
+      `UPDATE products
+       SET stock_quantity = ?, reserved_quantity = ?, in_stock = ${effectiveInStockSql}, sold_count = sold_count + ?, inventory_updated_at = NOW(), updated_at = NOW()
+       WHERE id = ?`,
+      [nextStock, nextReserved, item.quantity, item.productId]
     );
     await writeInventoryTransaction(connection, {
       productId: item.productId,

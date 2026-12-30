@@ -120,7 +120,7 @@ const CartPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [items, shippingFee, freeShippingThreshold]);
+  }, [items, products, shippingFee, freeShippingThreshold]);
 
   useEffect(() => {
     if (!items.length || !validation || validating || validationError || hasUnavailableItems || hasValidationChanges) return;

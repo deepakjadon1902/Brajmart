@@ -20,7 +20,9 @@ router.get('/', async (req, res) => {
       location: String(req.query.location || ''),
       limit: Number(req.query.limit || 6),
     });
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    // Bundle availability depends on live component inventory. Avoid serving a
+    // stale public response after an inventory update invalidates the catalog.
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json(bundles);
   } catch {
     res.status(500).json({ message: 'Failed to load bundles' });

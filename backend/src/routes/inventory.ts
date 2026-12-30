@@ -5,6 +5,8 @@ import { isDbConnected, dbQuery, dbExecute, withDbTransaction } from '../lib/db'
 import { buildProductAuditReport } from '../lib/productDataQuality';
 import { toIsoString } from '../lib/dbHelpers';
 import { insertAdminAuditLog } from '../lib/adminAudit';
+import { publishCatalogUpdate } from '../lib/catalogEvents';
+import { effectiveInStockSql, resolveInventoryAvailability } from '../lib/inventoryAvailability';
 
 const router = Router();
 
@@ -36,10 +38,10 @@ const inventoryStatus = (stockQuantity: number | null, reservedQuantity: number,
 };
 
 const mapInventoryProduct = (row: any) => {
-  const stockQuantity = toIntOrNull(row.stock_quantity);
-  const reservedQuantity = Math.max(0, toIntOrNull(row.reserved_quantity) ?? 0);
+  const availability = resolveInventoryAvailability(row);
+  const stockQuantity = availability.physicalQuantity;
+  const reservedQuantity = availability.reservedQuantity;
   const lowStockThreshold = Math.max(0, toIntOrNull(row.low_stock_threshold) ?? 0);
-  const availableQuantity = stockQuantity === null ? null : Math.max(0, stockQuantity - reservedQuantity);
   return {
     id: String(row.id),
     name: String(row.name || ''),
@@ -47,13 +49,18 @@ const mapInventoryProduct = (row: any) => {
     sku: String(row.sku || ''),
     category: String(row.category_name ?? row.category ?? ''),
     image: String(row.image || ''),
-    inStock: Boolean(Number(row.in_stock ?? 0)),
+    inStock: availability.isPurchasable,
+    manualOutOfStock: availability.manuallyOutOfStock,
     stockQuantity,
     reservedQuantity,
-    availableQuantity,
+    availableQuantity: availability.sellableQuantity,
     lowStockThreshold,
-    status: inventoryStatus(stockQuantity, reservedQuantity, lowStockThreshold),
-    updatedAt: toIsoString(row.updated_at),
+    status: !availability.isPurchasable
+      ? (availability.status === 'INVALID' ? 'INVALID' : 'OUT_OF_STOCK')
+      : inventoryStatus(stockQuantity, reservedQuantity, lowStockThreshold),
+    availabilityReason: availability.reason,
+    updatedAt: toIsoString(row.inventory_updated_at || row.updated_at),
+    inventoryUpdatedBy: String(row.inventory_updated_by || ''),
   };
 };
 
@@ -65,7 +72,7 @@ const productSelect = `
 
 const loadProductForUpdate = async (connection: PoolConnection, productId: string) => {
   const [rows] = await connection.query(
-    `SELECT id, name, stock_quantity, reserved_quantity, low_stock_threshold, sku
+    `SELECT id, name, stock_quantity, reserved_quantity, low_stock_threshold, sku, in_stock, manual_stock_override, archived_at
      FROM products
      WHERE id = ?
      FOR UPDATE`,
@@ -229,8 +236,10 @@ router.post('/products/:id/adjust', auth, adminOnly, async (req: AuthRequest, re
       if (transactionQuantity === 0) throw new Error('Adjustment does not change stock quantity.');
 
       await connection.execute(
-        'UPDATE products SET stock_quantity = ?, in_stock = IF(? - reserved_quantity > 0, 1, 0), updated_at = NOW() WHERE id = ?',
-        [newStock, newStock, req.params.id]
+        `UPDATE products
+         SET stock_quantity = ?, in_stock = ${effectiveInStockSql}, inventory_updated_at = NOW(), inventory_updated_by = ?, updated_at = NOW()
+         WHERE id = ?`,
+        [newStock, actorLabel(req), req.params.id]
       );
       await connection.execute(
         `INSERT INTO inventory_transactions
@@ -260,6 +269,7 @@ router.post('/products/:id/adjust', auth, adminOnly, async (req: AuthRequest, re
 
     const rows = await dbQuery<any>(`${productSelect} WHERE p.id = ? LIMIT 1`, [req.params.id]);
     updatedProduct = rows[0] ? mapInventoryProduct(rows[0]) : null;
+    publishCatalogUpdate();
     res.json({ ok: true, product: updatedProduct });
   } catch (err: any) {
     const message = String(err?.message || 'Failed to adjust stock');
@@ -387,7 +397,7 @@ router.put('/products/:id/correction', auth, adminOnly, async (req: AuthRequest,
       if (value === null || value < 0) return res.status(400).json({ message: 'Reserved quantity cannot be negative.' });
       set('reserved_quantity', value);
     }
-    if (body.inStock !== undefined) set('in_stock', body.inStock ? 1 : 0);
+    if (body.inStock !== undefined) set('manual_stock_override', body.inStock ? null : 0);
 
     const disallowed = Object.keys(body).filter((key) => !allowed.includes(key));
     if (disallowed.length) return res.status(400).json({ message: `Unsupported correction fields: ${disallowed.join(', ')}` });
@@ -409,8 +419,20 @@ router.put('/products/:id/correction', auth, adminOnly, async (req: AuthRequest,
       return res.status(400).json({ message: 'Reserved quantity cannot exceed stock quantity.' });
     }
 
+    const inventoryMutation = body.inStock !== undefined || body.stockQuantity !== undefined || body.reservedQuantity !== undefined;
+    if (inventoryMutation) {
+      fields.push('inventory_updated_at = NOW()');
+      fields.push('inventory_updated_by = ?');
+      values.push(actorLabel(req));
+    }
     fields.push('updated_at = NOW()');
     await dbExecute(`UPDATE products SET ${fields.join(', ')} WHERE id = ?`, [...values, req.params.id]);
+    if (inventoryMutation) {
+      await dbExecute(
+        `UPDATE products SET in_stock = ${effectiveInStockSql} WHERE id = ?`,
+        [req.params.id]
+      );
+    }
     const rows = await dbQuery<any>(`${productSelect} WHERE p.id = ? LIMIT 1`, [req.params.id]);
     await insertAdminAuditLog(null, {
       req,
@@ -421,6 +443,7 @@ router.put('/products/:id/correction', auth, adminOnly, async (req: AuthRequest,
       after: rows[0],
       reason: 'Inventory product data corrected',
     }).catch(() => {});
+    if (inventoryMutation) publishCatalogUpdate();
     res.json({ ok: true, product: mapInventoryProduct(rows[0]) });
   } catch {
     res.status(500).json({ message: 'Failed to save product correction' });

@@ -7,6 +7,7 @@ import { convertReservationToSale, releaseInventoryForOrder } from './inventory'
 import { markCouponUsed } from './orderPricing';
 import { sendPaymentOutcomeNotices } from './paymentNotices';
 import { sendVerifiedPurchaseForOrder } from './purchaseTracking';
+import { publishCatalogUpdate } from './catalogEvents';
 
 type CashfreeOutcome =
   | { status: 'paid'; paymentId: string }
@@ -59,6 +60,7 @@ const settleCashfree = async (token: string, outcome: CashfreeOutcome) => {
   });
 
   if (!changed) return;
+  publishCatalogUpdate();
   if (status === 'paid') {
     void cancelCartRemindersForOrder(changed.order.customer_email).catch(() => {});
     void sendVerifiedPurchaseForOrder(changed.order.id, paymentId || token, token);

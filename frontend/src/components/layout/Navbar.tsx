@@ -1,7 +1,7 @@
 import * as React from "react";
 import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Search, Heart, ShoppingCart, Menu, X, User, LogOut, Package, MapPin, BookOpen } from 'lucide-react';
+import { Search, Heart, ShoppingCart, Menu, X, User, LogOut, Package, MapPin, BookOpen, ChevronRight } from 'lucide-react';
 import { useCartStore } from '@/store/cartStore';
 import { useWishlistStore } from '@/store/wishlistStore';
 import { useAuthStore } from '@/store/authStore';
@@ -19,7 +19,10 @@ const Navbar = () => {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [expandedMobileCategoryId, setExpandedMobileCategoryId] = useState<string | null>(null);
   const scrolledRef = useRef(false);
+  const mobileCloseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const mobileMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const navigate = useNavigate();
 
   const cartCount = useCartStore(s => s.totalItems());
@@ -65,11 +68,34 @@ const Navbar = () => {
     navigate('/');
   };
 
+  const closeMobileMenu = () => {
+    setMobileOpen(false);
+    setExpandedMobileCategoryId(null);
+  };
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const previousActiveElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = window.setTimeout(() => mobileCloseButtonRef.current?.focus(), 0);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeMobileMenu();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      previousActiveElement?.focus?.();
+    };
+  }, [mobileOpen]);
+
   return (
     <>
     <header className={`sticky top-0 z-[80] transition-all duration-300 ${scrolled ? 'glass shadow-md border-b border-gold/20' : 'bg-card border-b border-border'}`}>
       <div className="container mx-auto flex items-center gap-4 h-16 md:h-[68px] px-3 md:px-4">
-        <button className="md:hidden min-h-11 min-w-11 inline-flex items-center justify-center text-foreground" onClick={() => setMobileOpen(!mobileOpen)} aria-label={mobileOpen ? 'Close menu' : 'Open menu'} aria-expanded={mobileOpen}>
+        <button ref={mobileMenuTriggerRef} className="md:hidden min-h-11 min-w-11 inline-flex items-center justify-center rounded-full text-foreground transition hover:bg-muted" onClick={() => setMobileOpen((open) => !open)} aria-label={mobileOpen ? 'Close menu' : 'Open menu'} aria-expanded={mobileOpen} aria-controls="mobile-navigation-drawer">
           {mobileOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
 
@@ -267,23 +293,101 @@ const Navbar = () => {
       </form>
 
       {mobileOpen && (
-        <div className="md:hidden border-t border-border bg-card px-4 py-4 space-y-3">
-          <Link to="/" onClick={() => setMobileOpen(false)} className="block py-2 text-sm font-medium text-foreground hover:text-saffron">Home</Link>
-          <Link to="/search" onClick={() => setMobileOpen(false)} className="block py-2 text-sm font-medium text-foreground hover:text-saffron">All Products</Link>
-          <Link to="/blog" onClick={() => setMobileOpen(false)} className="block py-2 text-sm font-medium text-foreground hover:text-saffron">Blog</Link>
-          <Link to="/wishlist" onClick={() => setMobileOpen(false)} className="block py-2 text-sm font-medium text-foreground hover:text-saffron">Wishlist</Link>
-          <Link to="/cart" onClick={() => setMobileOpen(false)} className="block py-2 text-sm font-medium text-foreground hover:text-saffron">Cart</Link>
-          {isAuthenticated ? (
-            <>
-              <Link to="/profile" onClick={() => setMobileOpen(false)} className="block py-2 text-sm font-medium text-foreground hover:text-saffron">Profile</Link>
-              <button onClick={() => { handleLogout(); setMobileOpen(false); }} className="block py-2 text-sm font-medium text-destructive">Logout</button>
-            </>
-          ) : (
-            <div className="flex gap-2 pt-2">
-              <Link to="/login" onClick={() => setMobileOpen(false)} className="flex-1 py-2 rounded-full border border-maroon text-maroon text-sm font-medium text-center">Login</Link>
-              <Link to="/register" onClick={() => setMobileOpen(false)} className="flex-1 py-2 rounded-full bg-gold-gradient text-maroon-dark text-sm font-bold text-center">Sign Up</Link>
+        <div className="fixed inset-0 z-[130] md:hidden" role="presentation">
+          <button type="button" className="absolute inset-0 h-full w-full bg-black/45" onClick={closeMobileMenu} aria-label="Close navigation menu" />
+          <aside
+            id="mobile-navigation-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="BrajMart navigation"
+            className="absolute left-0 top-0 flex h-full w-[min(340px,85vw)] flex-col overflow-hidden bg-background shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-3">
+              <div className="flex min-w-0 items-center gap-3">
+                {settings.storeLogo ? (
+                  <img src={toResponsiveImageUrl(settings.storeLogo, { width: 120, height: 120, fit: 'contain', quality: 76 })} alt="" className="h-11 w-14 shrink-0 object-contain" />
+                ) : null}
+                <div className="min-w-0">
+                  <p className="truncate font-playfair text-lg font-bold text-maroon">{settings.storeName || 'BrajMart'}</p>
+                  <p className="truncate text-xs text-muted-foreground">{isAuthenticated && user ? 'Welcome, ' + user.fullName : 'Welcome, devotee'}</p>
+                </div>
+              </div>
+              <button ref={mobileCloseButtonRef} type="button" onClick={closeMobileMenu} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-foreground transition hover:bg-muted" aria-label="Close menu">
+                <X size={20} />
+              </button>
             </div>
-          )}
+
+            <nav className="flex-1 overflow-y-auto overscroll-contain px-3 py-3" aria-label="Mobile primary navigation">
+              <div className="space-y-1">
+                <Link to="/" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-foreground transition hover:bg-brand-soft hover:text-saffron">Home</Link>
+                <Link to="/products" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-foreground transition hover:bg-brand-soft hover:text-saffron">Shop All Products</Link>
+              </div>
+
+              <div className="mt-4 border-t border-border pt-4">
+                <p className="px-3 pb-2 text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">Shop by Category</p>
+                <div className="space-y-1">
+                  {categories.map((category) => {
+                    const subcategories = Array.isArray(category.subcategories) ? category.subcategories : [];
+                    const expanded = expandedMobileCategoryId === category.id;
+                    const categoryPath = `/category/${categoryToSlug(category.name)}`;
+                    return (
+                      <div key={category.id}>
+                        <div className="flex items-center rounded-lg transition hover:bg-brand-soft">
+                          <Link to={categoryPath} onClick={closeMobileMenu} className="flex min-h-11 min-w-0 flex-1 items-center px-3 text-sm font-semibold text-foreground hover:text-saffron">
+                            <span className="truncate">{category.name}</span>
+                          </Link>
+                          {subcategories.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedMobileCategoryId((current) => current === category.id ? null : category.id)}
+                              className="flex h-11 w-11 items-center justify-center text-muted-foreground"
+                              aria-label={`${expanded ? 'Collapse' : 'Expand'} ${category.name} subcategories`}
+                              aria-expanded={expanded}
+                            >
+                              <ChevronRight size={17} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />
+                            </button>
+                          ) : null}
+                        </div>
+                        {expanded && (
+                          <div className="mb-1 ml-3 border-l border-gold/30 pl-3">
+                            <Link to={categoryPath} onClick={closeMobileMenu} className="flex min-h-10 items-center px-2 text-xs font-bold text-maroon hover:text-saffron">View all {category.name}</Link>
+                            {subcategories.map((subcategory) => (
+                              <Link key={subcategory.id} to={`${categoryPath}/${categoryToSlug(subcategory.name)}`} onClick={closeMobileMenu} className="flex min-h-10 items-center px-2 text-xs text-muted-foreground hover:text-saffron">
+                                {subcategory.name}
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  <Link to="/braj-darshan/vrindavan" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-semibold text-foreground transition hover:bg-brand-soft hover:text-saffron">Braj Yatra</Link>
+                </div>
+              </div>
+
+              <div className="mt-4 border-t border-border pt-4">
+                <p className="px-3 pb-2 text-xs font-bold uppercase tracking-[0.16em] text-muted-foreground">Account & Services</p>
+                <div className="space-y-1">
+                  <Link to="/track-orders" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground hover:bg-brand-soft hover:text-saffron">Track Order</Link>
+                  <Link to="/wishlist" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground hover:bg-brand-soft hover:text-saffron">Wishlist</Link>
+                  <Link to="/cart" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground hover:bg-brand-soft hover:text-saffron">Cart</Link>
+                  <Link to="/blog" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground hover:bg-brand-soft hover:text-saffron">Blog</Link>
+                  {isAuthenticated ? (
+                    <>
+                      <Link to="/profile" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground hover:bg-brand-soft hover:text-saffron">My Account</Link>
+                      <Link to="/orders" onClick={closeMobileMenu} className="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground hover:bg-brand-soft hover:text-saffron">My Orders</Link>
+                      <button onClick={() => { handleLogout(); closeMobileMenu(); }} className="flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-destructive hover:bg-destructive/10">Logout</button>
+                    </>
+                  ) : (
+                    <div className="flex gap-2 px-3 pt-2">
+                      <Link to="/login" onClick={closeMobileMenu} className="flex min-h-11 flex-1 items-center justify-center rounded-full border border-maroon text-sm font-semibold text-maroon">Login</Link>
+                      <Link to="/register" onClick={closeMobileMenu} className="flex min-h-11 flex-1 items-center justify-center rounded-full bg-gold-gradient text-sm font-bold text-maroon-dark">Sign Up</Link>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </nav>
+          </aside>
         </div>
       )}
       <FestivalToran />
